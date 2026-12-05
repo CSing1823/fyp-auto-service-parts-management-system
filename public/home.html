@@ -368,7 +368,16 @@
 
 
 <script>
-  requireAuth();
+  void requireAuth().then((user) => {
+    if (!user) return;
+    return window.apiFetch("/api/service-reminders/process-sms", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ trigger: "home" })
+    });
+  }).catch(() => {
+    // Reminder processing is best-effort and must not interrupt Home.
+  });
 
   const logoutLink = document.querySelector(".logout-link");
   if (logoutLink) {

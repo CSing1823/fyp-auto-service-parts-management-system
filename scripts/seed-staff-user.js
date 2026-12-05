@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const fs = require("fs");
 const mongoose = require("mongoose");
 const path = require("path");
+const { maintenanceEnabled, createMaintenanceRuntime } = require("./maintenance-runtime");
 
 function loadEnvFile(filePath = path.join(__dirname, "..", ".env")) {
   if (!fs.existsSync(filePath)) {
@@ -68,9 +69,10 @@ async function seedStaffUser() {
     process.exit(1);
   }
 
+  const maintenance = createMaintenanceRuntime(mongoose.connection, maintenanceEnabled());
   await mongoose.connect(mongoUri);
 
-  await mongoose.connection.collection("staffUsers").updateOne(
+  await maintenance.runOpen(() => maintenance.collection("staffUsers").updateOne(
     { email },
     {
       $set: {
@@ -86,14 +88,14 @@ async function seedStaffUser() {
       }
     },
     { upsert: true }
-  );
+  ));
 
   console.log(`Staff user ready: ${email}`);
   await mongoose.disconnect();
 }
 
 seedStaffUser().catch(async (err) => {
-  console.error(err);
+  console.error("Staff provisioning failed.", err.code || err.name);
   await mongoose.disconnect();
   process.exit(1);
 });

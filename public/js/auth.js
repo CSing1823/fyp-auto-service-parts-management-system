@@ -3,6 +3,14 @@ const API_ORIGIN = ["localhost", "127.0.0.1"].includes(window.location.hostname)
   ? "http://127.0.0.1:3000"
   : "";
 
+// Only local Live Server pages use the development backend restart signal.
+if (window.location.hostname === "127.0.0.1") {
+  const reloadScript = document.createElement("script");
+  reloadScript.src = "/js/dev-backend-reload.js";
+  reloadScript.async = true;
+  document.head.appendChild(reloadScript);
+}
+
 // Keep protected page content hidden until the server confirms the HttpOnly session.
 document.documentElement.style.visibility = "hidden";
 

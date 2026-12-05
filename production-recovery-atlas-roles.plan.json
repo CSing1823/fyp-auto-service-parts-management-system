@@ -1,0 +1,324 @@
+{
+  "cluster": "fyp-cluster",
+  "hostname": "fyp-cluster.xlmrcgz.mongodb.net",
+  "resourceFormat": "database.collection; * means database-level/all collections as required by the action",
+  "roles": {
+    "fyp_runtime_app": {
+      "note": "Steady-state application access. Provision application indexes separately before the gate-aware cutover.",
+      "grants": {
+        "fyp_db.Customers": ["find", "insert", "update", "remove"],
+        "fyp_db.Vehicles&Services": ["find", "insert", "update", "remove"],
+        "fyp_db.customerEnquiries": ["find", "insert", "update", "remove"],
+        "fyp_db.InventoryUsage": ["find", "insert", "update", "remove"],
+        "fyp_db.staffUsers": ["find", "update"],
+        "fyp_db.privilegedStaffAccounts": ["find", "update"],
+        "fyp_db.staffSessions": ["find", "insert", "remove"],
+        "fyp_db.passwordResetOtps": ["find", "insert", "update"],
+        "fyp_db.privilegedAccessChallenges": ["find", "insert", "update"],
+        "fyp_db.privilegedPasswordResetChallenges": ["find", "insert", "update"],
+        "fyp_db.privilegedAccessSessions": ["find", "insert", "update", "remove"],
+        "fyp_db.privilegedAccessOperationTickets": ["find", "insert", "update"],
+        "fyp_db.localBackupPairingTickets": ["find", "insert", "update", "remove"]
+      }
+    },
+    "fyp_runtime_recovery": {
+      "note": "Supplement the existing scoped application privileges. Review effective application grants separately.",
+      "grants": {
+        "fyp_recovery_control.maintenanceGate": [
+          "find",
+          "update"
+        ],
+        "fyp_recovery_control.maintenancePermits": [
+          "find",
+          "insert",
+          "update"
+        ],
+        "fyp_recovery_control.productionSmsHolds": [
+          "find"
+        ]
+      }
+    },
+    "fyp_backup_source": {
+      "note": "Dedicated pre-restore pin reader. For normal verified backup also assign fyp_backup_admission.",
+      "grants": {
+        "fyp_db.*": [
+          "find",
+          "listCollections",
+          "listIndexes"
+        ]
+      }
+    },
+    "fyp_backup_admission": {
+      "note": "Only for the normal backup process with Shared Maintenance Mode enabled.",
+      "grants": {
+        "fyp_recovery_control.maintenanceGate": [
+          "find",
+          "update"
+        ],
+        "fyp_recovery_control.maintenancePermits": [
+          "find",
+          "insert",
+          "update"
+        ]
+      }
+    },
+    "fyp_maintenance_operator": {
+      "grants": {
+        "fyp_recovery_control.maintenanceGate": [
+          "find",
+          "update"
+        ],
+        "fyp_recovery_control.maintenancePermits": [
+          "find",
+          "update"
+        ],
+        "fyp_recovery_control.maintenanceAudit": [
+          "insert"
+        ],
+        "fyp_recovery_control.productionRestoreVerifications": [
+          "find"
+        ]
+      }
+    },
+    "fyp_restore_executor": {
+      "grants": {
+        "fyp_db.*": [
+          "listCollections"
+        ],
+        "fyp_db.Customers": [
+          "find",
+          "listIndexes",
+          "insert",
+          "remove"
+        ],
+        "fyp_db.Vehicles&Services": [
+          "find",
+          "listIndexes",
+          "insert",
+          "remove"
+        ],
+        "fyp_db.customerEnquiries": [
+          "find",
+          "listIndexes",
+          "insert",
+          "remove"
+        ],
+        "fyp_db.InventoryUsage": [
+          "find",
+          "listIndexes",
+          "insert",
+          "remove"
+        ],
+        "fyp_db.staffUsers": [
+          "find",
+          "listIndexes"
+        ],
+        "fyp_db.privilegedStaffAccounts": [
+          "find",
+          "listIndexes"
+        ],
+        "fyp_db.staffSessions": [
+          "find",
+          "remove"
+        ],
+        "fyp_db.passwordResetOtps": [
+          "find",
+          "remove"
+        ],
+        "fyp_db.privilegedAccessChallenges": [
+          "find",
+          "remove"
+        ],
+        "fyp_db.privilegedPasswordResetChallenges": [
+          "find",
+          "remove"
+        ],
+        "fyp_db.privilegedAccessSessions": [
+          "find",
+          "remove"
+        ],
+        "fyp_db.privilegedAccessOperationTickets": [
+          "find",
+          "remove"
+        ],
+        "fyp_db.localBackupPairingTickets": [
+          "find",
+          "remove"
+        ],
+        "fyp_recovery_control.maintenanceGate": [
+          "find",
+          "update"
+        ],
+        "fyp_recovery_control.maintenanceAudit": [
+          "insert"
+        ],
+        "fyp_recovery_control.productionRestoreJobs": [
+          "find",
+          "insert",
+          "update"
+        ],
+        "fyp_recovery_control.productionRestorePreviews": [
+          "find"
+        ],
+        "fyp_recovery_control.productionRecoveryChallenges": [
+          "find",
+          "insert",
+          "update"
+        ],
+        "fyp_recovery_control.productionRecoveryGrants": [
+          "find",
+          "insert",
+          "update"
+        ],
+        "fyp_recovery_control.productionSmsEvidence": [
+          "insert"
+        ],
+        "fyp_recovery_control.productionSmsHolds": [
+          "find",
+          "insert",
+          "update"
+        ]
+      }
+    },
+    "fyp_restore_verifier": {
+      "grants": {
+        "fyp_db.*": [
+          "listCollections"
+        ],
+        "fyp_db.Customers": [
+          "find",
+          "listIndexes"
+        ],
+        "fyp_db.Vehicles&Services": [
+          "find",
+          "listIndexes"
+        ],
+        "fyp_db.customerEnquiries": [
+          "find",
+          "listIndexes"
+        ],
+        "fyp_db.InventoryUsage": [
+          "find",
+          "listIndexes"
+        ],
+        "fyp_db.staffUsers": [
+          "find",
+          "listIndexes"
+        ],
+        "fyp_db.privilegedStaffAccounts": [
+          "find",
+          "listIndexes"
+        ],
+        "fyp_db.staffSessions": [
+          "find"
+        ],
+        "fyp_db.passwordResetOtps": [
+          "find"
+        ],
+        "fyp_db.privilegedAccessChallenges": [
+          "find"
+        ],
+        "fyp_db.privilegedPasswordResetChallenges": [
+          "find"
+        ],
+        "fyp_db.privilegedAccessSessions": [
+          "find"
+        ],
+        "fyp_db.privilegedAccessOperationTickets": [
+          "find"
+        ],
+        "fyp_db.localBackupPairingTickets": [
+          "find"
+        ],
+        "fyp_recovery_control.maintenanceGate": [
+          "find"
+        ],
+        "fyp_recovery_control.productionRestoreJobs": [
+          "find"
+        ],
+        "fyp_recovery_control.productionSmsEvidence": [
+          "find"
+        ],
+        "fyp_recovery_control.productionSmsHolds": [
+          "find"
+        ],
+        "fyp_recovery_control.productionRestoreVerifications": [
+          "find",
+          "insert"
+        ]
+      }
+    },
+    "fyp_restore_publisher": {
+      "grants": {
+        "fyp_db.*": [
+          "listCollections"
+        ],
+        "fyp_db.Customers": [
+          "find",
+          "listIndexes"
+        ],
+        "fyp_db.Vehicles&Services": [
+          "find",
+          "listIndexes"
+        ],
+        "fyp_db.customerEnquiries": [
+          "find",
+          "listIndexes"
+        ],
+        "fyp_db.InventoryUsage": [
+          "find",
+          "listIndexes"
+        ],
+        "fyp_db.staffUsers": [
+          "find",
+          "listIndexes"
+        ],
+        "fyp_db.privilegedStaffAccounts": [
+          "find",
+          "listIndexes"
+        ],
+        "fyp_recovery_control.maintenanceGate": [
+          "find",
+          "update"
+        ],
+        "fyp_recovery_control.productionRestoreJobs": [
+          "find"
+        ],
+        "fyp_recovery_control.productionRestorePreviews": [
+          "find",
+          "insert",
+          "update"
+        ]
+      }
+    },
+    "fyp_restore_monitor": {
+      "grants": {
+        "fyp_recovery_control.maintenanceGate": [
+          "find"
+        ],
+        "fyp_recovery_control.maintenanceAudit": [
+          "find"
+        ],
+        "fyp_recovery_control.productionRestoreJobs": [
+          "find"
+        ],
+        "fyp_recovery_control.productionRestorePreviews": [
+          "find"
+        ],
+        "fyp_recovery_control.productionRestoreVerifications": [
+          "find"
+        ]
+      }
+    }
+  },
+  "users": {
+    "fyp_runtime": ["fyp_runtime_app", "fyp_runtime_recovery"],
+    "fyp_backup_normal": ["fyp_backup_source", "fyp_backup_admission"],
+    "fyp_backup_pin": ["fyp_backup_source"],
+    "fyp_maintenance_admin": ["fyp_maintenance_operator"],
+    "fyp_restore_executor": ["fyp_restore_executor"],
+    "fyp_restore_verifier": ["fyp_restore_verifier"],
+    "fyp_restore_publisher": ["fyp_restore_publisher"],
+    "fyp_restore_monitor": ["fyp_restore_monitor"]
+  }
+}

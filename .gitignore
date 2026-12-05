@@ -2,6 +2,9 @@ node_modules/
 .env
 .env.*
 !.env.example
+/backups/
+/.dev-runtime/
+/.fyp-recovery/
 
 npm-debug.log*
 yarn-debug.log*

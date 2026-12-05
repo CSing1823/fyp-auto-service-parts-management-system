@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="same-origin">
+  <title>Reset Privileged Password - Chai Huah Auto Parts &amp; Service</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="css/login.css">
+  <link rel="stylesheet" href="css/theme.css">
+  <link rel="stylesheet" href="css/privileged-login.css">
+</head>
+<body class="privileged-access-page">
+  <main class="login-container d-flex justify-content-center align-items-center">
+    <section class="login-card p-4 p-md-5 privileged-login-card" aria-labelledby="resetTitle">
+      <div class="text-center mb-4">
+        <div class="logo-box mb-3" aria-hidden="true">
+          <svg class="logo-icon" viewBox="0 0 24 24" focusable="false">
+            <path d="M20.4 6.7 17.2 9.9l-3.1-3.1 3.2-3.2a5.4 5.4 0 0 0-6.6 6.7L4.4 16.6a2.1 2.1 0 0 0 3 3l6.3-6.3a5.4 5.4 0 0 0 6.7-6.6Z"></path>
+            <path d="M5.8 18.2h.01"></path>
+          </svg>
+        </div>
+        <h1 id="resetTitle" class="h3 fw-bold">Reset Privileged Password</h1>
+        <p class="text-muted small">Verify your registered email before setting a new password.</p>
+      </div>
+
+      <div id="privilegedResetMessage" class="privileged-message" role="status" aria-live="polite" hidden></div>
+
+      <form id="privilegedResetRequestForm" data-reset-stage="request">
+        <div class="mb-3">
+          <label for="privilegedResetEmail" class="form-label">Registered email</label>
+          <div class="input-icon-group">
+            <svg class="input-icon" aria-hidden="true" viewBox="0 0 24 24"><rect width="20" height="16" x="2" y="4" rx="2"></rect><path d="m22 7-10 6L2 7"></path></svg>
+            <input id="privilegedResetEmail" name="email" type="email" class="form-control custom-input icon-input" autocomplete="email" required maxlength="254">
+          </div>
+        </div>
+        <button id="sendPrivilegedResetOtpButton" type="submit" class="btn btn-warning w-100 login-btn">Send Email Code</button>
+      </form>
+
+      <form id="privilegedResetOtpForm" data-reset-stage="otp" hidden>
+        <p class="small text-muted">Enter the six-digit code sent to <strong id="privilegedResetMaskedEmail"></strong>. This code expires in three minutes.</p>
+        <p id="privilegedResetOtpCountdown" class="small text-muted" role="timer" aria-live="off">Time remaining: 03:00</p>
+        <div class="mb-3">
+          <label for="privilegedResetOtp" class="form-label">Email verification code</label>
+          <input id="privilegedResetOtp" name="otp" type="text" class="form-control custom-input privileged-otp-input" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" required>
+        </div>
+        <button id="verifyPrivilegedResetOtpButton" type="submit" class="btn btn-warning w-100 login-btn">Verify Email Code</button>
+        <button id="resendPrivilegedResetOtpButton" type="button" class="forgot-password-link privileged-secondary-link" disabled>Resend code (180s)</button>
+      </form>
+
+      <form id="privilegedResetPasswordForm" data-reset-stage="password" hidden>
+        <p class="small text-muted">Choose a new password with at least 12 characters.</p>
+        <div class="mb-3">
+          <label for="privilegedNewPassword" class="form-label">New password</label>
+          <div class="input-icon-group">
+            <svg class="input-icon" aria-hidden="true" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+            <input id="privilegedNewPassword" name="newPassword" type="password" class="form-control custom-input icon-input password-input" autocomplete="new-password" required minlength="12" maxlength="256">
+            <button type="button" id="togglePrivilegedNewPassword" class="password-toggle" aria-label="Show new password" aria-pressed="false">
+              <svg class="eye-icon eye-open" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+              <svg class="eye-icon eye-closed" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3l18 18"></path><path d="M9.9 4.2A10.8 10.8 0 0 1 12 4c6.5 0 10 8 10 8a15.6 15.6 0 0 1-3 4.2"></path><path d="M6.6 6.6C3.7 8.6 2 12 2 12s3.5 8 10 8a10.7 10.7 0 0 0 4.2-.9"></path></svg>
+            </button>
+          </div>
+        </div>
+        <div class="mb-3">
+          <label for="privilegedConfirmPassword" class="form-label">Confirm new password</label>
+          <div class="input-icon-group">
+            <svg class="input-icon" aria-hidden="true" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+            <input id="privilegedConfirmPassword" name="confirmPassword" type="password" class="form-control custom-input icon-input password-input" autocomplete="new-password" required minlength="12" maxlength="256">
+            <button type="button" id="togglePrivilegedConfirmPassword" class="password-toggle" aria-label="Show confirmation password" aria-pressed="false">
+              <svg class="eye-icon eye-open" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+              <svg class="eye-icon eye-closed" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3l18 18"></path><path d="M9.9 4.2A10.8 10.8 0 0 1 12 4c6.5 0 10 8 10 8a15.6 15.6 0 0 1-3 4.2"></path><path d="M6.6 6.6C3.7 8.6 2 12 2 12s3.5 8 10 8a10.7 10.7 0 0 0 4.2-.9"></path></svg>
+            </button>
+          </div>
+        </div>
+        <button id="completePrivilegedPasswordResetButton" type="submit" class="btn btn-warning w-100 login-btn">Reset Password</button>
+      </form>
+
+      <a class="btn btn-outline-warning w-100 privileged-return-button" href="privileged-login.html">Return to Privileged Sign In</a>
+    </section>
+  </main>
+  <script src="js/dev-backend-reload.js"></script>
+  <script src="js/privileged-reset.js"></script>
+</body>
+</html>

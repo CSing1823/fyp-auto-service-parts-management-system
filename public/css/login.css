@@ -163,6 +163,52 @@ body {
   border-radius: 10px;
 }
 
+.backup-recovery-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.backup-recovery-entry h4 {
+  margin: 0 0 4px;
+  color: #fff;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.backup-recovery-entry p {
+  margin: 0;
+  color: #aeb5c1;
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.backup-recovery-entry-link {
+  flex: 0 0 auto;
+  color: #ffc107;
+  font-size: 0.8rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.backup-recovery-entry-link:hover,
+.backup-recovery-entry-link:focus-visible {
+  color: #ffe08a;
+  text-decoration: underline;
+}
+
+@media (max-width: 420px) {
+  .backup-recovery-entry {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
+  }
+}
+
 .login-actions {
   display: flex;
   justify-content: flex-end;

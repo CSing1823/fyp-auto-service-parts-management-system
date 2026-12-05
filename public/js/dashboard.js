@@ -8,7 +8,6 @@ const DASHBOARD_API = {
 const menuToggle = document.getElementById("menuToggle");
 const sidebar = document.getElementById("sidebar");
 const sidebarOverlay = document.getElementById("sidebarOverlay");
-
 if (menuToggle && sidebar && sidebarOverlay) {
   menuToggle.addEventListener("click", function () {
     sidebar.classList.toggle("show");
