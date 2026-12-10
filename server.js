@@ -4,7 +4,7 @@ const cors = require('cors');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const tls = require('tls');
+const { createSmtpClient } = require("./scripts/smtp-client");
 const https = require('https');
 const { ObjectId } = require("mongodb");
 const { createPairingTicketService, getAllowedFrontendOrigins } = require("./scripts/backup-agent-pairing");
@@ -519,170 +519,47 @@ function createResetToken() {
   return crypto.randomBytes(32).toString("hex");
 }
 
-function encodeSmtpLine(value) {
-  return Buffer.from(String(value), "utf8").toString("base64");
-}
-
-function sendSmtpCommand(socket, command, expectedCodes) {
-  return new Promise((resolve, reject) => {
-    let response = "";
-
-    const onData = (chunk) => {
-      response += chunk.toString("utf8");
-      const lines = response.trimEnd().split(/\r?\n/);
-      const lastLine = lines[lines.length - 1] || "";
-
-      if (!/^\d{3} /.test(lastLine)) {
-        return;
-      }
-
-      cleanup();
-
-      const statusCode = Number(lastLine.slice(0, 3));
-      if (!expectedCodes.includes(statusCode)) {
-        reject(new Error(`SMTP command failed: ${lastLine}`));
-        return;
-      }
-
-      resolve(response);
-    };
-
-    const cleanup = () => {
-      socket.off("data", onData);
-      socket.off("error", onError);
-      socket.off("close", onClose);
-    };
-    const onError = (err) => {
-      cleanup();
-      reject(err);
-    };
-    const onClose = () => onError(new Error("SMTP closed before responding."));
-
-    socket.on("data", onData);
-    socket.once("error", onError);
-    if (maintenance.enabled) socket.once("close", onClose);
-
-    if (command) {
-      socket.write(`${command}\r\n`);
-    }
-  });
-}
-
-function connectSmtp() {
-  const socket = tls.connect({ host: smtpHost, port: smtpPort, servername: smtpHost });
-  if (!maintenance.enabled) return { socket, close: () => socket.end() };
-  // Confirm that the connection stopped before surrendering the durable permit.
-  const closed = new Promise((resolve) => socket.once("close", resolve));
-  const timeout = setTimeout(() => socket.destroy(new Error("SMTP connection deadline exceeded.")), 15000);
-  return {
-    socket,
-    async close() {
-      clearTimeout(timeout);
-      socket.destroy();
-      await closed;
-    }
-  };
-}
+const { sendSmtpMessage } = createSmtpClient({
+  host: smtpHost,
+  port: smtpPort,
+  user: smtpUser,
+  pass: smtpPass,
+  from: smtpFrom
+});
 
 async function sendPasswordResetOtp(email, otp) {
   if (!smtpPass) {
     throw new Error("Email service is not configured. Set SMTP_PASS before requesting an OTP.");
   }
-
-  const { socket, close } = connectSmtp();
-
-  const message = [
-    `From: Chai Huah Auto Parts & Service <${smtpFrom}>`,
-    `To: ${email}`,
-    "Subject: Password reset OTP",
-    "MIME-Version: 1.0",
-    "Content-Type: text/plain; charset=UTF-8",
-    "",
+  await sendSmtpMessage(email, "Password reset OTP", [
     "Your password reset OTP is:",
     "",
     otp,
     "",
     "This OTP expires in 60 seconds. If you did not request this, you can ignore this email."
-  ].join("\r\n");
-
-  try {
-    await sendSmtpCommand(socket, null, [220]);
-    await sendSmtpCommand(socket, "EHLO localhost", [250]);
-    await sendSmtpCommand(socket, "AUTH LOGIN", [334]);
-    await sendSmtpCommand(socket, encodeSmtpLine(smtpUser), [334]);
-    await sendSmtpCommand(socket, encodeSmtpLine(smtpPass), [235]);
-    await sendSmtpCommand(socket, `MAIL FROM:<${smtpFrom}>`, [250]);
-    await sendSmtpCommand(socket, `RCPT TO:<${email}>`, [250, 251]);
-    await sendSmtpCommand(socket, "DATA", [354]);
-    await sendSmtpCommand(socket, `${message}\r\n.`, [250]);
-    await sendSmtpCommand(socket, "QUIT", [221]);
-  } finally {
-    await close();
-  }
+  ]);
 }
 
 async function sendPrivilegedAccessOtp(email, otp) {
   if (!smtpPass) throw new Error("Privileged email delivery is unavailable.");
-  const { socket, close } = connectSmtp();
-  const message = [
-    `From: Chai Huah Auto Parts & Service <${smtpFrom}>`,
-    `To: ${email}`,
-    "Subject: Backup & Recovery sign-in verification code",
-    "MIME-Version: 1.0",
-    "Content-Type: text/plain; charset=UTF-8",
-    "",
+  await sendSmtpMessage(email, "Backup & Recovery sign-in verification code", [
     "Your Backup & Recovery verification code is:",
     "",
     otp,
     "",
     "This code expires in three minutes. If you did not request it, you can ignore this email."
-  ].join("\r\n");
-  try {
-    await sendSmtpCommand(socket, null, [220]);
-    await sendSmtpCommand(socket, "EHLO localhost", [250]);
-    await sendSmtpCommand(socket, "AUTH LOGIN", [334]);
-    await sendSmtpCommand(socket, encodeSmtpLine(smtpUser), [334]);
-    await sendSmtpCommand(socket, encodeSmtpLine(smtpPass), [235]);
-    await sendSmtpCommand(socket, `MAIL FROM:<${smtpFrom}>`, [250]);
-    await sendSmtpCommand(socket, `RCPT TO:<${email}>`, [250, 251]);
-    await sendSmtpCommand(socket, "DATA", [354]);
-    await sendSmtpCommand(socket, `${message}\r\n.`, [250]);
-    await sendSmtpCommand(socket, "QUIT", [221]);
-  } finally {
-    await close();
-  }
+  ]);
 }
 
 async function sendPrivilegedPasswordResetOtp(email, otp) {
   if (!smtpPass) throw new Error("Privileged email delivery is unavailable.");
-  const { socket, close } = connectSmtp();
-  const message = [
-    `From: Chai Huah Auto Parts & Service <${smtpFrom}>`,
-    `To: ${email}`,
-    "Subject: Privileged Backup Access password reset code",
-    "MIME-Version: 1.0",
-    "Content-Type: text/plain; charset=UTF-8",
-    "",
+  await sendSmtpMessage(email, "Privileged Backup Access password reset code", [
     "Your privileged account password reset code is:",
     "",
     otp,
     "",
     "This code expires in three minutes. If you did not request it, you can ignore this email."
-  ].join("\r\n");
-  try {
-    await sendSmtpCommand(socket, null, [220]);
-    await sendSmtpCommand(socket, "EHLO localhost", [250]);
-    await sendSmtpCommand(socket, "AUTH LOGIN", [334]);
-    await sendSmtpCommand(socket, encodeSmtpLine(smtpUser), [334]);
-    await sendSmtpCommand(socket, encodeSmtpLine(smtpPass), [235]);
-    await sendSmtpCommand(socket, `MAIL FROM:<${smtpFrom}>`, [250]);
-    await sendSmtpCommand(socket, `RCPT TO:<${email}>`, [250, 251]);
-    await sendSmtpCommand(socket, "DATA", [354]);
-    await sendSmtpCommand(socket, `${message}\r\n.`, [250]);
-    await sendSmtpCommand(socket, "QUIT", [221]);
-  } finally {
-    await close();
-  }
+  ]);
 }
 
 // =====================
