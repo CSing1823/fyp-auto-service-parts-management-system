@@ -20,7 +20,8 @@ const {
   acquireInstanceLock,
   checkPortAvailable,
   createDevelopmentSupervisor,
-  startProductionBackend
+  startProductionBackend,
+  isAgentHealthy
 } = require("../scripts/dev-start");
 
 function tempDirectory(t) {
@@ -78,7 +79,7 @@ test("development environment is child-scoped and pins the exact local origins a
   assert.equal(configured.NODE_ENV, "development");
   assert.equal(configured.PORT, "3000");
   assert.equal(configured[DEVELOPMENT_FLAG], "true");
-  assert.equal(configured[ALLOWED_ORIGINS], "http://127.0.0.1:5501");
+  assert.equal(configured[ALLOWED_ORIGINS], "http://127.0.0.1:5501,https://chai-huah-auto-service.vercel.app");
   assert.equal(inherited.NODE_ENV, "test");
   assert.equal(inherited[DEVELOPMENT_FLAG], undefined);
 });
@@ -268,7 +269,7 @@ test("supervisor launches both services with scoped environment and Ctrl+C stops
   const supervisor = createDevelopmentSupervisor({
     projectRoot: directory,
     lockPath: path.join(directory, ".dev-runtime", "npm-start.lock"),
-    nodeExecutable: PORTABLE_NODE,
+    nodeExecutable: PORTABLE_NODE, checkAgentHealth: async () => false,
     environment: { PATH: "inherited-path", NODE_ENV: "test" },
     checkPort: async () => true,
     spawnProcess: (executable, args, settings) => {
@@ -284,7 +285,7 @@ test("supervisor launches both services with scoped environment and Ctrl+C stops
   assert.equal(calls[0].executable, PORTABLE_NODE);
   assert.equal(calls[0].settings.env.NODE_ENV, "development");
   assert.equal(calls[0].settings.env[DEVELOPMENT_FLAG], "true");
-  assert.equal(calls[1].settings.env[ALLOWED_ORIGINS], "http://127.0.0.1:5501");
+  assert.equal(calls[1].settings.env[ALLOWED_ORIGINS], "http://127.0.0.1:5501,https://chai-huah-auto-service.vercel.app");
   assert.ok(calls[0].settings.env.PATH.startsWith(path.dirname(PORTABLE_NODE)));
   assert.ok(fs.existsSync(path.join(directory, ".dev-runtime", "npm-start.lock")));
   await running.stop("SIGINT");
@@ -293,12 +294,44 @@ test("supervisor launches both services with scoped environment and Ctrl+C stops
   assert.equal(fs.existsSync(path.join(directory, ".dev-runtime", "npm-start.lock")), false);
 });
 
+test("supervisor reuses an already healthy Agent and starts only the backend", async (t) => {
+  const directory = tempDirectory(t);
+  const calls = [];
+  const ports = [];
+  const logs = [];
+  const supervisor = createDevelopmentSupervisor({
+    projectRoot: directory, nodeExecutable: PORTABLE_NODE,
+    lockPath: path.join(directory, ".dev-runtime", "npm-start.lock"),
+    environment: { PATH: "inherited-path", NODE_ENV: "test" },
+    checkPort: async (port) => { ports.push(port); return true; },
+    checkAgentHealth: async () => true,
+    spawnProcess: (executable, args) => { calls.push(args); return new FakeChild(); },
+    output: { stdout: { write: (text) => logs.push(text) }, stderr: { write() {} } }
+  });
+  const running = await supervisor.start();
+  assert.equal(calls.length, 1, "only the backend watcher is started");
+  assert.ok(calls[0].includes("server.js"));
+  assert.deepEqual(ports, [3000], "port 4318 belongs to the running Agent and is not checked");
+  assert.ok(logs.includes("[dev] Using the already running Local Backup Agent\n"));
+  await running.stop("SIGINT");
+  assert.equal(await running.completion, 0);
+});
+
+test("isAgentHealthy accepts only an online /health answer from 127.0.0.1:4318", async () => {
+  let requested;
+  assert.equal(await isAgentHealthy({ fetchImpl: async (url) => { requested = url; return { ok: true, json: async () => ({ status: "online" }) }; } }), true);
+  assert.equal(requested, "http://127.0.0.1:4318/health");
+  assert.equal(await isAgentHealthy({ fetchImpl: async () => ({ ok: false, json: async () => ({}) }) }), false);
+  assert.equal(await isAgentHealthy({ fetchImpl: async () => ({ ok: true, json: async () => ({ status: "other" }) }) }), false);
+  assert.equal(await isAgentHealthy({ fetchImpl: async () => { throw new Error("ECONNREFUSED"); } }), false);
+});
+
 test("explicit scoped local mode gives the runtime credential only to the backend", async (t) => {
   const directory = tempDirectory(t);
   const received = [];
   const buffer = Buffer.from("a".repeat(64));
   const supervisor = createDevelopmentSupervisor({
-    projectRoot: directory, scoped: true, nodeExecutable: PORTABLE_NODE,
+    projectRoot: directory, scoped: true, nodeExecutable: PORTABLE_NODE, checkAgentHealth: async () => false,
     environment: {
       PATH: "inherited-path", mongodb_uri: "legacy", MONGODB_RESTORE_URI: "legacy-restore",
       FYP_PRODUCTION_EXECUTE_URI: "secret-uri", FYP_MAINTENANCE_ENABLED: "false", SMTP_PASS: "backend-only",
@@ -342,7 +375,7 @@ test("scoped startup with an unavailable confirmed vault credential starts neith
   const directory = tempDirectory(t);
   const lockPath = path.join(directory, ".dev-runtime", "npm-start.lock");
   const supervisor = createDevelopmentSupervisor({
-    projectRoot: directory, lockPath, scoped: true, nodeExecutable: PORTABLE_NODE,
+    projectRoot: directory, lockPath, scoped: true, nodeExecutable: PORTABLE_NODE, checkAgentHealth: async () => false,
     environment: { MONGODB_URI: "legacy" }, checkPort: async () => true,
     readCredential: async () => { throw new Error("private vault diagnostic"); },
     spawnProcess: () => assert.fail("A failed vault check must not start a watcher."),
@@ -364,7 +397,7 @@ test("stopping during a pending port check releases the lock and suppresses late
   const supervisor = createDevelopmentSupervisor({
     projectRoot: directory,
     lockPath: filename,
-    nodeExecutable: PORTABLE_NODE,
+    nodeExecutable: PORTABLE_NODE, checkAgentHealth: async () => false,
     checkPort: (port) => {
       portCalls.push(port);
       return new Promise((resolve) => { resolvePort = resolve; });
@@ -389,7 +422,7 @@ test("a watcher that fails to spawn releases the lock after its close event", as
   const supervisor = createDevelopmentSupervisor({
     projectRoot: directory,
     lockPath: filename,
-    nodeExecutable: PORTABLE_NODE,
+    nodeExecutable: PORTABLE_NODE, checkAgentHealth: async () => false,
     checkPort: async () => true,
     spawnProcess: () => new FakeChild(),
     output: { stdout: { write() {} }, stderr: { write() {} } }

@@ -14,6 +14,8 @@ const PROJECT_ROOT = path.resolve(__dirname, "..");
 const PORTABLE_NODE = "D:\\Tools\\NodeJS\\node-v22.23.5-win-x64\\node.exe";
 const NODemon_ENTRY = path.join(PROJECT_ROOT, "node_modules", "nodemon", "bin", "nodemon.js");
 const LOCAL_ORIGIN = "http://127.0.0.1:5501";
+const PRODUCTION_ORIGIN = "https://chai-huah-auto-service.vercel.app";
+const AGENT_HEALTH_URL = "http://127.0.0.1:4318/health";
 const DEVELOPMENT_FLAG = "FYP_LOCAL_BACKUP_DEVELOPMENT_MODE";
 const ALLOWED_ORIGINS = "FYP_LOCAL_BACKUP_ALLOWED_ORIGINS";
 const RUNTIME_DIRECTORY = path.join(PROJECT_ROOT, ".dev-runtime");
@@ -38,8 +40,18 @@ function buildDevelopmentEnvironment(environment = process.env) {
     NODE_ENV: "development",
     PORT: "3000",
     [DEVELOPMENT_FLAG]: "true",
-    [ALLOWED_ORIGINS]: LOCAL_ORIGIN
+    [ALLOWED_ORIGINS]: `${LOCAL_ORIGIN},${PRODUCTION_ORIGIN}`
   };
+}
+
+// True when a Local Backup Agent (e.g. the logon task) already answers on 127.0.0.1:4318.
+async function isAgentHealthy({ fetchImpl = fetch, timeoutMs = 1500 } = {}) {
+  try {
+    const response = await fetchImpl(AGENT_HEALTH_URL, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!response.ok) return false;
+    const body = await response.json();
+    return body && body.status === "online";
+  } catch { return false; }
 }
 
 function buildNodemonArgs(target, projectRoot = PROJECT_ROOT) {
@@ -99,6 +111,7 @@ function createDevelopmentSupervisor(options = {}) {
   const fsModule = options.fsModule || fs;
   const lockFilename = options.lockPath || path.join(projectRoot, ".dev-runtime", "npm-start.lock");
   const portCheck = options.checkPort || checkPortAvailable;
+  const agentHealthCheck = options.checkAgentHealth || isAgentHealthy;
   const output = options.output || process;
   const children = [];
   const completedChildren = new Set();
@@ -176,7 +189,9 @@ function createDevelopmentSupervisor(options = {}) {
     try {
       await portCheck(3000);
       if (stopping) return running;
-      await portCheck(4318);
+      const reuseAgent = await agentHealthCheck();
+      if (stopping) return running;
+      if (!reuseAgent) await portCheck(4318);
       if (stopping) return running;
       const childEnvironment = buildDevelopmentEnvironment(environment);
       childEnvironment.PATH = `${path.dirname(nodeExecutable)}${path.delimiter}${environment.PATH || ""}`;
@@ -188,9 +203,15 @@ function createDevelopmentSupervisor(options = {}) {
         backendEnvironment = { ...buildScopedEnvironment(childEnvironment), MONGODB_URI: uri };
         agentEnvironment = buildScopedEnvironment(childEnvironment, { agent: true });
       }
-      output.stdout?.write?.("[dev] Starting Main Backend (3000) and Local Backup Agent (127.0.0.1:4318).\n");
-      startChild("backend", buildNodemonArgs("backend", projectRoot), backendEnvironment);
-      startChild("agent", buildNodemonArgs("agent", projectRoot), agentEnvironment);
+      if (reuseAgent) {
+        output.stdout?.write?.("[dev] Using the already running Local Backup Agent\n");
+        output.stdout?.write?.("[dev] Starting Main Backend (3000).\n");
+        startChild("backend", buildNodemonArgs("backend", projectRoot), backendEnvironment);
+      } else {
+        output.stdout?.write?.("[dev] Starting Main Backend (3000) and Local Backup Agent (127.0.0.1:4318).\n");
+        startChild("backend", buildNodemonArgs("backend", projectRoot), backendEnvironment);
+        startChild("agent", buildNodemonArgs("agent", projectRoot), agentEnvironment);
+      }
     } catch (error) {
       if (stopping && children.length === 0) return running;
       if (children.length) await stopOwnedChildren("SIGINT", 1);
@@ -259,7 +280,7 @@ async function main(args = process.argv.slice(2)) {
 if (require.main === module) void main();
 
 module.exports = {
-  PORTABLE_NODE, NODemon_ENTRY, LOCAL_ORIGIN, DEVELOPMENT_FLAG, ALLOWED_ORIGINS,
+  PORTABLE_NODE, NODemon_ENTRY, LOCAL_ORIGIN, PRODUCTION_ORIGIN, DEVELOPMENT_FLAG, ALLOWED_ORIGINS, isAgentHealthy,
   isProductionEnvironment, resolveNodeExecutable, buildDevelopmentEnvironment, buildNodemonArgs,
   acquireInstanceLock, checkPortAvailable, createDevelopmentSupervisor, startProductionBackend
 };
