@@ -618,6 +618,11 @@ function createLocalBackupAgent(options = {}) {
   function publicRun(record) {
     const result = toPublicRun(record);
     if (result) result.verified = isVerifiedManifest(backupDirectory, record);
+    // A completed run whose archive and manifest are both gone was pruned by the 7-Verified retention policy.
+    if (result && !result.verified && result.archive && record.outcome === "succeeded" && record.stage === "completed") {
+      result.removedByRetention = !fs.existsSync(path.join(backupDirectory, result.archive)) &&
+        !fs.existsSync(path.join(backupDirectory, `${result.archive}.json`));
+    }
     return result;
   }
 

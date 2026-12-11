@@ -36,6 +36,9 @@ test("Backup & Recovery header and history table use the dark branded treatment"
   assert.match(css, /\.history-status\.is-failed/);
   assert.match(css, /overflow-x:\s*auto/);
   assert.match(js, /history-status " \+/);
+  assert.match(css, /\.history-status\.is-removed/);
+  assert.match(js, /item\.removedByRetention === true/);
+  assert.match(js, /"Removed by retention"/);
 });
 
 test("Login Page routes Backup & Recovery through the separate privileged sign-in", () => {

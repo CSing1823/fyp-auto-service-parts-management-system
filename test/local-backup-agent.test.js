@@ -752,6 +752,23 @@ test("history allowlists fields and removes credentials, diagnostics, and absolu
   assert.equal("failureDetails" in item, false);
 });
 
+test("history marks a completed run whose archive and manifest are gone as removed by retention", async (t) => {
+  const archive = "fyp_db_backup_2026-12-03_210423.archive.gz";
+  const f = await fixture(t, { logRows: [row({
+    outcome: "succeeded", stage: "completed", completionTimestampUtc: "2026-12-03T13:04:25.393Z",
+    archivePath: `D:\\FYP\\backups\\${archive}`, archiveSizeBytes: 9000, gzipIntegrity: "passed"
+  })] });
+  const history = async () => (await (await authenticatedFetch(f, `http://127.0.0.1:${f.address.port}/backup/history`)).json()).items[0];
+  const pruned = await history();
+  assert.equal(pruned.verified, false);
+  assert.equal(pruned.removedByRetention, true);
+
+  fs.writeFileSync(path.join(f.backupDirectory, archive), "still here but not verifiable");
+  const present = await history();
+  assert.equal(present.verified, false);
+  assert.equal(present.removedByRetention, false, "an archive that still exists is just Not verified");
+});
+
 test("existing uncertain lock prevents launching another child", async (t) => {
   let spawnCount = 0;
   const f = await fixture(t, { lockRecord: { runId: RUN_ID, pid: 321 } , spawnProcess: () => { spawnCount += 1; } });

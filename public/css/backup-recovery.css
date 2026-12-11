@@ -245,6 +245,7 @@
 .history-status.is-verified { color: #8fe0b3; }
 .history-status.is-failed { color: #ff9a9a; }
 .history-status.is-unverified { color: #f6d47d; }
+.history-status.is-removed { color: rgba(255, 255, 255, .55); }
 .history-validation { color: rgba(255, 255, 255, .78); }
 
 .restore-warning { display: flex; flex-direction: column; gap: 5px; margin: 16px 0; padding: 14px; border: 1px solid rgba(231, 79, 79, .5); border-radius: 10px; background: rgba(180, 50, 50, .12); }

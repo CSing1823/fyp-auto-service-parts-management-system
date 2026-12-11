@@ -425,15 +425,17 @@
         addCell(row, global.LocalBackupDashboard.formatBytes(item.archiveSizeBytes));
         const verified = item.verified === true;
         const failed = item.status === "failed";
+        const removed = !verified && item.removedByRetention === true;
         const validationCell = documentRef.createElement("td");
         validationCell.className = "history-validation";
         validationCell.textContent = verified ? "GZIP + full local restore passed" :
+          removed ? "Archive deleted (latest 7 Verified kept)" :
           failed ? "Validation failed" : item.validationStatus || "Not verified";
         row.appendChild(validationCell);
         const statusCell = documentRef.createElement("td");
         const statusLabel = documentRef.createElement("span");
-        statusLabel.className = "history-status " + (verified ? "is-verified" : failed ? "is-failed" : "is-unverified");
-        statusLabel.textContent = verified ? "Verified" : failed ? "Failed" : "Not verified";
+        statusLabel.className = "history-status " + (verified ? "is-verified" : failed ? "is-failed" : removed ? "is-removed" : "is-unverified");
+        statusLabel.textContent = verified ? "Verified" : failed ? "Failed" : removed ? "Removed by retention" : "Not verified";
         statusCell.appendChild(statusLabel);
         row.appendChild(statusCell);
         node.history.appendChild(row);
