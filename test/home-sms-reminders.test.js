@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
 
-const source = fs.readFileSync(require.resolve('../server.js'), 'utf8');
+// Normalise line endings: with core.autocrlf the checkout is CRLF and the '\n' anchors below would miss.
+const source = fs.readFileSync(require.resolve('../server.js'), 'utf8').replace(/\r\n/g, '\n');
 const processor = source.slice(source.indexOf('function processDueSmsReminders('), source.indexOf('  return result;\n}', source.indexOf('function processDueSmsReminders(')) + '  return result;\n}'.length);
 const routeSignature = "app.post('/api/service-reminders/process-sms'";
 const middlewareStart = source.indexOf(routeSignature);
