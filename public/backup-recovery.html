@@ -140,20 +140,21 @@
           <label for="restoreDestination" class="form-label">Restore destination</label>
           <select id="restoreDestination" class="form-select">
             <option value="local">Local Test Database · fyp_restore_test</option>
+            <option value="drill">Atlas Drill · fyp_db_restore_drill</option>
             <option value="production">Production MongoDB Atlas · fyp_db</option>
           </select>
         </div>
         <div id="localRestorePanel">
         <div class="backup-section-heading">
-          <h3 class="restore-subheading">Local validation</h3>
+          <h3 id="restoreSubheading" class="restore-subheading">Local validation</h3>
           <span class="backup-state-badge" role="status">
             <span id="restoreExecutionSpinner" class="restore-spinner" aria-hidden="true" hidden></span>
             <span id="restoreExecutionStatus">Ready</span>
           </span>
         </div>
         <div class="restore-warning" role="alert">
-          <strong>Destructive local operation.</strong>
-          <span>This restores matching collections to local MongoDB V2 at 127.0.0.1:27019 in <code>fyp_restore_test</code>. Production Atlas restoration is not available from the local workflow.</span>
+          <strong id="restoreWarningTitle">Destructive local operation.</strong>
+          <span id="restoreWarningText">This restores matching collections to local MongoDB V2 at 127.0.0.1:27019 in fyp_restore_test. Production Atlas restoration is not available from the local workflow.</span>
         </div>
         <p class="overview-detail">Only archives with a Verified manifest are eligible. Restore remains unavailable until the Local Backup Agent is paired.</p>
         <div class="restore-form-grid">
@@ -164,17 +165,17 @@
             </select>
           </div>
           <div>
-            <label for="restoreTarget" class="form-label">Local target database</label>
+            <label id="restoreTargetLabel" for="restoreTarget" class="form-label">Local target database</label>
             <input id="restoreTarget" class="form-control" value="fyp_restore_test" readonly aria-readonly="true">
           </div>
         </div>
         <label class="restore-confirm-check">
           <input id="restoreTargetConfirm" type="checkbox" disabled>
-          <span>I understand matching collections in the local <code>fyp_restore_test</code> database will be replaced.</span>
+          <span id="restoreTargetConfirmText">I understand matching collections in the local fyp_restore_test database will be replaced.</span>
         </label>
         <div class="restore-submit-row">
           <div>
-            <label for="restoreConfirmationPhrase" class="form-label">Type <code>RESTORE fyp_restore_test</code> to confirm</label>
+            <label for="restoreConfirmationPhrase" class="form-label">Type <code id="restoreRequiredPhrase">RESTORE fyp_restore_test</code> to confirm</label>
             <input id="restoreConfirmationPhrase" class="form-control" autocomplete="off" spellcheck="false" disabled>
           </div>
           <button type="button" id="runRestoreButton" class="btn btn-danger" disabled>Restore to local test database</button>
@@ -186,139 +187,7 @@
           <ul id="restoreHistoryRows" class="restore-history-list" hidden></ul>
         </section>
         </div>
-
-        <section id="productionRestorePanel" class="production-restore-panel" aria-labelledby="productionRestoreHeading" hidden>
-          <div class="backup-section-heading">
-            <div>
-              <h3 id="productionRestoreHeading" class="restore-subheading">Production business-data recovery</h3>
-              <p class="mb-0">Fixed destination <code>fyp_db</code> on the approved MongoDB Atlas deployment.</p>
-            </div>
-            <span id="productionAvailabilityBadge" class="backup-state-badge" role="status">Checking availability</span>
-          </div>
-          <p id="productionAvailabilityMessage" class="operation-footnote"></p>
-          <div class="restore-warning">
-            <strong>Production data can be replaced.</strong>
-            <span>An approved recovery replaces the selected business collections. Recovery pauses application writes and SMS processing during maintenance.</span>
-          </div>
-          <details class="production-disclosure">
-            <summary>Activation requirements</summary>
-            <ul>
-              <li>Verify Atlas permissions, transaction support, and fencing for every production writer.</li>
-              <li>Rehearse Database Tools on local V2, protected backup storage on Windows, and SMTP delivery.</li>
-              <li>Configure the approved Agent and independent verifier and release signer.</li>
-            </ul>
-          </details>
-
-          <div id="productionArchivePlanning" class="production-restore-block">
-            <div class="production-prepare-controls">
-              <div>
-                <label for="productionArchiveSelect" class="form-label">Verified archive for Agent preflight</label>
-                <select id="productionArchiveSelect" class="form-select" aria-describedby="productionPrepareReason" disabled>
-                  <option value="">Pair the Local Backup Agent to load Verified archives</option>
-                </select>
-              </div>
-              <button id="productionPrepare" type="button" class="btn btn-warning" aria-describedby="productionPrepareReason" aria-controls="productionPrepareHandoff" aria-expanded="false" disabled>Prepare Production Restore</button>
-            </div>
-            <p id="productionPrepareReason" class="operation-footnote" role="status">Checking production dashboard configuration.</p>
-            <div id="productionPrepareHandoff" class="production-prepare-handoff" hidden>
-              <h4>Prepare this archive on the approved Agent</h4>
-              <p>Copy this command before entering Maintenance Mode. The normal privileged dashboard session may be unavailable during maintenance.</p>
-              <code id="productionPlanCommand" class="production-command"></code>
-              <button id="productionCopyPlanCommand" type="button" class="btn btn-outline-warning" disabled>Copy preflight command</button>
-              <p id="productionPrepareCopyMessage" class="operation-footnote" role="status"></p>
-              <ol class="production-prepare-steps">
-                <li>Use the signed maintenance commands to drain production writers and enter maintenance.</li>
-                <li>Run the copied command in the approved local Agent terminal to inspect the archive and publish the preflight.</li>
-                <li>Run <code>node scripts/production-restore.js monitor</code> and enter the operation ID and read-only token in Production Monitor.</li>
-                <li>Review the plan in the monitor. Execute in the Agent terminal with exact confirmation and fresh reauthentication. Release requires independent verification and signed operator approval.</li>
-              </ol>
-            </div>
-            <div class="production-monitor-entry">
-              <p class="operation-footnote">Already have a maintenance operation?</p>
-              <a class="btn btn-outline-secondary" href="backup-recovery.html?production-monitor=1">Open Production Monitor</a>
-            </div>
-          </div>
-
-          <div id="productionMonitorControls" class="production-restore-block" hidden>
-            <form id="productionMonitorForm">
-              <div class="restore-form-grid">
-                <div>
-                  <label for="productionOperationId" class="form-label">Maintenance operation ID</label>
-                  <input id="productionOperationId" class="form-control" autocomplete="off" spellcheck="false" maxlength="36" required>
-                </div>
-                <div>
-                  <label for="productionMonitorToken" class="form-label">Read-only monitor token</label>
-                  <input id="productionMonitorToken" class="form-control" type="password" autocomplete="off" spellcheck="false" maxlength="4096" required aria-describedby="productionMonitorHelp">
-                </div>
-              </div>
-              <p id="productionMonitorHelp" class="operation-footnote">Get the operation ID and read-only token from <code>node scripts/production-restore.js monitor</code> on the approved Agent. This tab remembers a valid token for refresh.</p>
-              <div class="backup-button-row production-monitor-actions">
-                <button id="productionMonitorConnect" type="submit" class="btn btn-warning">Monitor operation</button>
-                <button id="productionMonitorDisconnect" type="button" class="btn btn-outline-secondary" hidden>Disconnect monitor</button>
-              </div>
-            </form>
-            <p id="productionMonitorMessage" class="operation-footnote" role="status" aria-live="polite"></p>
-          </div>
-
-          <section id="productionOperationSummary" class="production-restore-block" aria-labelledby="productionProgressHeading" hidden>
-            <h4 id="productionProgressHeading">Operation progress</h4>
-            <dl class="production-status-grid">
-              <div><dt>Maintenance</dt><dd id="productionMaintenanceState"></dd></div>
-              <div><dt>Draining writes</dt><dd id="productionDrainState"></dd></div>
-              <div><dt>Pre-restore backup</dt><dd id="productionBackupState"></dd></div>
-              <div><dt>Execution</dt><dd id="productionExecutionState"></dd></div>
-              <div><dt>Independent verification</dt><dd id="productionVerificationState"></dd></div>
-              <div><dt>Failure recovery</dt><dd id="productionRecoveryState"></dd></div>
-              <div><dt>Release approval</dt><dd id="productionReleaseState"></dd></div>
-            </dl>
-            <div class="backup-page-message production-holds">
-              <strong>SMS manual-review holds</strong>
-              <div id="productionSmsHoldState">Restored reminders stay on hold for manual review.</div>
-            </div>
-            <p id="productionNextStep" class="operation-footnote"></p>
-          </section>
-
-          <section id="productionPreview" class="production-restore-block" aria-labelledby="productionPreviewHeading" hidden>
-            <h4 id="productionPreviewHeading">Verified archive and recovery preview</h4>
-            <p id="productionPreviewState"></p>
-            <dl class="production-preview-details">
-              <dt>Selected Verified archive</dt><dd><code id="productionPreviewArchive"></code></dd>
-              <dt>Archive SHA-256</dt><dd><code id="productionPreviewArchiveDigest"></code></dd>
-              <dt>Plan digest</dt><dd><code id="productionPreviewPlanDigest"></code></dd>
-            </dl>
-            <div class="backup-table-wrap" tabindex="0" role="region" aria-label="Collection recovery preview">
-              <table class="table production-preview-table">
-                <thead><tr><th scope="col">Collection</th><th scope="col">Recovery action</th><th scope="col">Archive documents</th></tr></thead>
-                <tbody id="productionPreviewRows"></tbody>
-              </table>
-            </div>
-          </section>
-
-          <section id="productionAgentHandoff" class="production-restore-block" aria-labelledby="productionHandoffHeading" hidden>
-            <h4 id="productionHandoffHeading">Continue on the approved Agent</h4>
-            <p>Review the archive and collection effects above. In the Agent terminal, repeat the exact confirmation, then enter your Privileged Staff password and fresh email OTP.</p>
-            <label for="productionConfirmation" class="form-label">Type <code id="productionConfirmationPhrase"></code> to enable copying the Agent command</label>
-            <input id="productionConfirmation" class="form-control" autocomplete="off" spellcheck="false">
-            <code id="productionHandoffCommand" class="production-command" aria-label="Agent command" hidden></code>
-            <button id="productionCopyCommand" type="button" class="btn btn-outline-warning" disabled>Copy Agent command</button>
-            <p id="productionCopyMessage" class="operation-footnote" role="status"></p>
-          </section>
-        </section>
       </section>
-    </div>
-  </main>
-
-  <main id="productionRestoreMonitorRoot" class="backup-recovery-page" hidden>
-    <header class="backup-page-header">
-      <a class="backup-brand" href="backup-recovery.html">Back to Backup &amp; Recovery</a>
-    </header>
-    <div class="backup-page-content">
-      <div class="backup-page-title-row">
-        <div><h1>Production Restore Monitor</h1><p class="backup-subtitle">Read-only progress for an authorized maintenance operation.</p></div>
-      </div>
-      <div id="productionRestoreMonitorSlot" class="backup-page-panel">
-        <h2 class="visually-hidden">Production operation details</h2>
-      </div>
     </div>
   </main>
 
@@ -335,11 +204,12 @@
     <h2 id="restoreConfirmationTitle">Confirm Local Restore</h2>
     <dl class="restore-dialog-details">
       <dt>Archive</dt><dd><code id="restoreConfirmArchive"></code></dd>
-      <dt>Destination</dt><dd>Local Test Database</dd>
-      <dt>Target database</dt><dd><code>fyp_restore_test</code></dd>
-      <dt>Local MongoDB</dt><dd><code>127.0.0.1:27019</code></dd>
+      <dt>Destination</dt><dd id="restoreConfirmDestination">Local Test Database</dd>
+      <dt>Target database</dt><dd><code id="restoreConfirmTarget">fyp_restore_test</code></dd>
+      <dt id="restoreConfirmLocationLabel">Local MongoDB</dt><dd><code id="restoreConfirmLocation">127.0.0.1:27019</code></dd>
     </dl>
-    <p id="restoreReplacementWarning" class="restore-warning"><strong>Matching collections in <code>fyp_restore_test</code> will be replaced.</strong></p>
+    <p id="restoreReplacementWarning" class="restore-warning"><strong id="restoreReplacementText">Matching collections in fyp_restore_test will be replaced.</strong></p>
+    <p id="restorePreBackupNote" class="operation-footnote" hidden></p>
     <div class="backup-confirm-actions">
       <button type="button" id="cancelLocalRestore" class="btn btn-outline-light" autofocus>Cancel</button>
       <button type="button" id="confirmLocalRestore" class="btn btn-danger">Confirm Restore</button>
@@ -350,11 +220,12 @@
     <h2 id="restoreResultTitle">Local Restore Result</h2>
     <dl class="restore-dialog-details">
       <dt>Archive</dt><dd><code id="restoreResultArchive"></code></dd>
-      <dt>Destination</dt><dd>Local Test Database · <code>fyp_restore_test</code> · <code>127.0.0.1:27019</code></dd>
+      <dt>Destination</dt><dd id="restoreResultDestination">Local Test Database · fyp_restore_test · 127.0.0.1:27019</dd>
       <dt>Status</dt><dd id="restoreResultStatus"></dd>
       <dt>Duration</dt><dd id="restoreResultDuration"></dd>
     </dl>
     <p id="restoreResultMessage"></p>
+    <div id="restoreResultVerification" class="restore-result-verification" hidden></div>
     <div class="backup-confirm-actions">
       <button type="button" id="closeRestoreResult" class="btn btn-outline-light" autofocus>Close</button>
     </div>
@@ -369,9 +240,6 @@
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
   <script src="js/dev-backend-reload.js"></script>
   <script src="js/local-backup-dashboard.js"></script>
-  <script src="js/production-restore-monitor.js"></script>
-  <script src="js/production-restore-view.js"></script>
-  <script src="js/production-restore-dashboard.js"></script>
   <script src="js/backup-recovery.js"></script>
 </body>
 </html>

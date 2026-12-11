@@ -1057,3 +1057,171 @@ test("signalled restore preserves uncertain shared lock and blocks later operati
   });
   assert.equal(again.status, 409);
 });
+
+// ---- Atlas drill and production restore through the same /restore/run route ----
+
+const ARCHIVE_NAME = "fyp_db_backup_2026-12-03_120000.archive.gz";
+const atlasPhrase = (target) => `RESTORE ${target} ${ARCHIVE_NAME}`;
+const PLAN_REPLACE = ["Customers", "InventoryUsage", "Vehicles&Services", "customerEnquiries", "privilegedStaffAccounts", "staffUsers"];
+const PLAN_SKIP = ["localBackupPairingTickets", "passwordResetOtps", "privilegedAccessChallenges", "privilegedAccessOperationTickets",
+  "privilegedAccessSessions", "privilegedPasswordResetChallenges", "staffSessions"];
+
+async function atlasFixture(t, spawnProcess) {
+  const f = await fixture(t, { spawnProcess, readArchivePlan: () => ({ collectionCount: 13, replace: PLAN_REPLACE, skip: PLAN_SKIP }) });
+  fs.mkdirSync(path.join(f.root, "scripts"), { recursive: true });
+  fs.writeFileSync(path.join(f.root, "scripts", "restore-atlas.js"), "// mock target\n");
+  addVerifiedArchive(f);
+  return f;
+}
+
+function atlasChild() {
+  const { PassThrough } = require("node:stream");
+  const child = mockChild(6543);
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.progress = (event) => child.stdout.write(`@@restore-atlas ${JSON.stringify(event)}\n`);
+  child.finish = (code) => { child.stdout.end(); child.stderr.end(); setImmediate(() => child.emit("close", code, null)); };
+  setImmediate(() => child.emit("spawn"));
+  return child;
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+test("Atlas restore targets require their exact phrase and the existing authorization", async (t) => {
+  let spawnCount = 0;
+  const f = await atlasFixture(t, () => { spawnCount += 1; });
+  const base = `http://127.0.0.1:${f.address.port}`;
+  const request = (body, headers = f.authHeaders()) => fetch(`${base}/restore/run`, {
+    method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body)
+  });
+  const body = (target, confirmRestore, extra = {}) => ({ archive: ARCHIVE_NAME, target, confirmTarget: target, confirmRestore, ...extra });
+  for (const bad of [
+    body("fyp_db_restore_drill", "RESTORE fyp_restore_test"),
+    body("fyp_db_restore_drill", atlasPhrase("fyp_db")),
+    body("fyp_db", atlasPhrase("fyp_db_restore_drill")),
+    body("fyp_db", "RESTORE fyp_db"),
+    body("fyp_db", `${atlasPhrase("fyp_db")} `),
+    body("fyp_db", atlasPhrase("fyp_db"), { confirmTarget: "fyp_db_restore_drill" }),
+    body("fyp_recovery_control", atlasPhrase("fyp_recovery_control")),
+    body("admin", atlasPhrase("admin"))
+  ]) {
+    assert.equal((await request(bad)).status, 400, JSON.stringify(bad));
+  }
+  const good = body("fyp_db", atlasPhrase("fyp_db"));
+  assert.equal((await request(good, { Origin: DASHBOARD_ORIGIN })).status, 401, "no bearer token");
+  assert.equal((await request(good, { Origin: DASHBOARD_ORIGIN, Authorization: `Bearer ${f.token}` })).status, 401, "no privileged operation ticket");
+  assert.equal((await request(good, { ...f.authHeaders(), "X-FYP-Privileged-Ticket": "W".repeat(43) })).status, 401, "wrong operation ticket");
+  assert.equal(spawnCount, 0);
+});
+
+test("eligible archives report which collections a production restore replaces and skips", async (t) => {
+  const f = await atlasFixture(t, () => assert.fail("no spawn"));
+  const response = await authenticatedFetch(f, `http://127.0.0.1:${f.address.port}/restore/eligible`);
+  const { items } = await response.json();
+  assert.equal(items[0].collectionCount, 13);
+  assert.deepEqual(items[0].productionReplace, PLAN_REPLACE);
+  assert.deepEqual(items[0].productionSkipped, PLAN_SKIP);
+});
+
+test("default archive plan uses restore-atlas.js's single skip list", async (t) => {
+  const { PRODUCTION_SKIPPED_COLLECTIONS } = require("../scripts/restore-atlas");
+  const { BSON } = require("mongoose").mongo;
+  const zlib = require("node:zlib");
+  const f = await fixture(t, { spawnProcess: () => assert.fail("no spawn") });
+  const { archivePath } = addVerifiedArchive(f);
+  // Replace the synthetic archive with a real mongodump-format archive containing 13 collections like fyp_db.
+  const term = Buffer.alloc(4); term.writeInt32LE(-1);
+  const magic = Buffer.alloc(4); magic.writeUInt32LE(0x8199e26d);
+  const names = [...PLAN_REPLACE, ...PRODUCTION_SKIPPED_COLLECTIONS];
+  const parts = [magic, BSON.serialize({ version: "0.1" })];
+  for (const name of names) parts.push(BSON.serialize({ db: "fyp_db", collection: name, metadata: "{}", size: 0, type: "collection" }));
+  parts.push(term);
+  for (const name of names) parts.push(BSON.serialize({ db: "fyp_db", collection: name, EOF: false, CRC: 0n }), term);
+  fs.writeFileSync(archivePath, zlib.gzipSync(Buffer.concat(parts)));
+  const size = fs.statSync(archivePath).size;
+  const manifest = JSON.parse(fs.readFileSync(`${archivePath}.json`, "utf8"));
+  fs.writeFileSync(`${archivePath}.json`, JSON.stringify({ ...manifest, fileSize: size }));
+  const log = JSON.parse(fs.readFileSync(f.executionLogPath, "utf8"));
+  fs.writeFileSync(f.executionLogPath, `${JSON.stringify({ ...log, archiveSizeBytes: size })}\n`);
+  const { items } = await (await authenticatedFetch(f, `http://127.0.0.1:${f.address.port}/restore/eligible`)).json();
+  const sorted = (list) => [...list].sort();
+  assert.equal(items[0].collectionCount, 13);
+  assert.deepEqual(sorted(items[0].productionReplace), sorted(PLAN_REPLACE));
+  assert.deepEqual(sorted(items[0].productionSkipped), sorted(PRODUCTION_SKIPPED_COLLECTIONS));
+});
+
+for (const target of ["fyp_db_restore_drill", "fyp_db"]) {
+  test(`${target} restore routes to restore-atlas.js under the shared lock and reports stages and counts`, async (t) => {
+    let child;
+    let spawned;
+    let f;
+    f = await atlasFixture(t, (executable, args, options) => {
+      const lock = JSON.parse(fs.readFileSync(f.lockPath, "utf8"));
+      spawned = { executable, args, options, lock };
+      child = atlasChild();
+      return child;
+    });
+    const base = `http://127.0.0.1:${f.address.port}`;
+    const started = await authenticatedFetch(f, `${base}/restore/run`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ archive: ARCHIVE_NAME, target, confirmTarget: target, confirmRestore: atlasPhrase(target) })
+    });
+    assert.equal(started.status, 202);
+    const { restoreId } = await started.json();
+    assert.equal(path.basename(spawned.executable).toLowerCase(), "node.exe");
+    assert.equal(spawned.args[0], path.join(f.root, "scripts", "restore-atlas.js"));
+    assert.deepEqual(spawned.args.slice(1), [ARCHIVE_NAME, ...(target === "fyp_db_restore_drill" ? ["--drill"] : []),
+      "--confirm", atlasPhrase(target), "--progress-json"]);
+    assert.ok(!spawned.args.join(" ").includes("restore-database.js"));
+    assert.deepEqual(spawned.options.stdio, ["ignore", "pipe", "pipe"]);
+    assert.equal(spawned.options.env.FYP_RESTORE_HELD_LOCK_ID, restoreId);
+    assert.deepEqual([spawned.lock.operation, spawned.lock.runId, spawned.lock.target, spawned.lock.pid], ["restore", restoreId, target, process.pid]);
+
+    const status = async () => (await (await authenticatedFetch(f, `${base}/restore/status`)).json()).restore;
+    await settle();
+    child.stdout.write("Creating a fresh, verified pre-restore backup of fyp_db...\n");
+    child.progress({ stage: target === "fyp_db" ? "pre-restore backup" : "restoring" });
+    await settle();
+    assert.equal((await status()).stage, target === "fyp_db" ? "pre-restore backup" : "restoring");
+    child.progress({ stage: "verifying" });
+    child.progress({ verification: { ok: true, rows: [{ collection: "Customers", expected: 18, actual: 18, status: "OK" }], extra: [] } });
+    child.stdout.write("@@restore-atlas {not json}\n");
+    child.progress({ verification: { ok: true, rows: [{ collection: "$bad", expected: -1, status: "OK" }] } });
+    child.finish(0);
+    await settle();
+    const done = await status();
+    assert.equal(done.status, "completed");
+    assert.equal(done.target, target);
+    assert.equal(done.verification.ok, true, "the malformed second verification was dropped");
+    assert.deepEqual(done.verification.rows, [{ collection: "Customers", expected: 18, actual: 18, status: "OK" }]);
+    assert.equal(fs.existsSync(f.lockPath), false, "lock released after a recorded outcome");
+    const journal = fs.readFileSync(path.join(f.backupDirectory, "restore-history.jsonl"), "utf8");
+    assert.match(journal, new RegExp(`"target":"${target}"`));
+    assert.match(journal, /"verification":\{"ok":true/);
+  });
+}
+
+for (const [failedStage, verification, category] of [
+  ["pre-restore backup", null, "pre_restore_backup_failed"],
+  ["count verification", { ok: false, rows: [{ collection: "Customers", expected: 18, actual: 17, status: "MISMATCH" }], extra: [] }, "restore_verification_failed"],
+  ["mongorestore", null, "restore_process_failed"]
+]) {
+  test(`failed Atlas restore at '${failedStage}' is reported as ${category}`, async (t) => {
+    let child;
+    const f = await atlasFixture(t, () => { child = atlasChild(); return child; });
+    const base = `http://127.0.0.1:${f.address.port}`;
+    await authenticatedFetch(f, `${base}/restore/run`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ archive: ARCHIVE_NAME, target: "fyp_db", confirmTarget: "fyp_db", confirmRestore: atlasPhrase("fyp_db") })
+    });
+    await settle();
+    if (verification) child.progress({ verification });
+    child.progress({ failedStage });
+    child.finish(1);
+    await settle();
+    const done = (await (await authenticatedFetch(f, `${base}/restore/status`)).json()).restore;
+    assert.equal(done.status, "failed");
+    assert.equal(done.errorCategory, category);
+    assert.equal(fs.existsSync(f.lockPath), false);
+  });
+}

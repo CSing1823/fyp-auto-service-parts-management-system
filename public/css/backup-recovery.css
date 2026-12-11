@@ -343,3 +343,9 @@
   .restore-dialog-details { grid-template-columns: 1fr; gap: .25rem; }
   .restore-dialog-details dd { margin-bottom: .5rem; }
 }
+
+/* Atlas restore count verification shown in the restore result dialog */
+.restore-result-verification { max-height: 320px; overflow: auto; margin-top: 0.75rem; }
+.restore-result-verification p { margin-bottom: 0.5rem; font-weight: 600; }
+.restore-verification-table { --bs-table-bg: transparent; color: inherit; font-size: 0.85rem; margin-bottom: 0.5rem; }
+.restore-verification-table th, .restore-verification-table td { color: inherit; padding: 0.25rem 0.5rem; }

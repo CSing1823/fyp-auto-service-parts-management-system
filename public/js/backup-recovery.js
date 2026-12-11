@@ -2,6 +2,48 @@
   "use strict";
   const FIXED_TARGET = "fyp_restore_test";
   const CONFIRMATION = `RESTORE ${FIXED_TARGET}`;
+  // One form, three destinations. Local is unchanged; drill and production use scripts/restore-atlas.js.
+  const DESTINATIONS = {
+    local: {
+      target: FIXED_TARGET, label: "Local Test Database", location: "127.0.0.1:27019", locationLabel: "Local MongoDB",
+      subheading: "Local validation", warningTitle: "Destructive local operation.",
+      warning: "This restores matching collections to local MongoDB V2 at 127.0.0.1:27019 in fyp_restore_test. Production Atlas restoration is not available from the local workflow.",
+      targetLabel: "Local target database",
+      checkbox: "I understand matching collections in the local fyp_restore_test database will be replaced.",
+      button: "Restore to local test database", footnote: "This action never restores to Production or Atlas.",
+      phrase: () => CONFIRMATION,
+      replacement: () => "Matching collections in fyp_restore_test will be replaced."
+    },
+    drill: {
+      target: "fyp_db_restore_drill", label: "Atlas Drill", location: "MongoDB Atlas", locationLabel: "Cluster",
+      subheading: "Atlas restore drill", warningTitle: "Atlas drill database.",
+      warning: "This drops and recreates the separate Atlas database fyp_db_restore_drill from the archive, then compares every collection count with the archive. Production fyp_db is not touched.",
+      targetLabel: "Atlas drill database",
+      checkbox: "I understand the Atlas database fyp_db_restore_drill will be dropped and recreated.",
+      button: "Run Atlas restore drill", footnote: "Drill only: production fyp_db and all other databases are not touched.",
+      phrase: (archive) => `RESTORE fyp_db_restore_drill ${archive || "<archive>"}`,
+      replacement: () => "The Atlas database fyp_db_restore_drill will be dropped and recreated. Production fyp_db is not touched."
+    },
+    production: {
+      target: "fyp_db", label: "Production MongoDB Atlas", location: "MongoDB Atlas", locationLabel: "Cluster",
+      subheading: "Production Atlas restore", warningTitle: "Destructive production operation.",
+      warning: "This replaces business data and account collections in the live production database fyp_db from the archive. Transient sign-in, session and OTP collections are skipped, so nobody is logged out. An automatic, verified pre-restore backup of fyp_db runs first; the restore stops if it fails. Other databases are not touched.",
+      targetLabel: "Production database",
+      checkbox: "I understand the listed collections in production fyp_db will be replaced from this archive.",
+      button: "Restore production fyp_db", footnote: "Production restore: an automatic pre-restore backup runs first; session collections are skipped.",
+      phrase: (archive) => `RESTORE fyp_db ${archive || "<archive>"}`,
+      replacement: (item) => {
+        const replace = Array.isArray(item?.productionReplace) ? item.productionReplace : null;
+        const skip = Array.isArray(item?.productionSkipped) ? item.productionSkipped : null;
+        if (!replace || !skip) return "This replaces the archive's collections in fyp_db, except transient auth/session collections, which are skipped.";
+        return `This replaces the ${replace.length} collections in fyp_db: ${replace.join(", ")}. ` +
+          `Skipped and left unchanged (${skip.length}): ${skip.join(", ") || "none"}.`;
+      }
+    }
+  };
+  const destinationFor = (value) => DESTINATIONS[value] || null;
+  const destinationForTarget = (target) => Object.values(DESTINATIONS).find((entry) => entry.target === target) || DESTINATIONS.local;
+  const confirmationFor = (value, archive) => destinationFor(value)?.phrase(archive) ?? null;
   const API_ORIGIN = ["localhost", "127.0.0.1"].includes(global.location && global.location.hostname)
     ? "http://127.0.0.1:3000"
     : "";
@@ -48,8 +90,14 @@
     ["restore_acknowledgment_uncertain", "The browser could not confirm that the Agent received the restore request."],
     ["restore_history_unavailable", "The Agent could not verify the stored restore history."],
     ["restore_lock_release_unconfirmed", "The Agent could not confirm release of the restore lock."],
-    ["operation_lock_uncertain", "The Agent could not verify the shared operation lock."]
+    ["operation_lock_uncertain", "The Agent could not verify the shared operation lock."],
+    ["pre_restore_backup_failed", "The automatic pre-restore backup failed, so nothing was restored."],
+    ["restore_verification_failed", "The restore ran, but the collection counts did not match the archive."]
   ]);
+  const STAGE_LABELS = {
+    "verifying archive": "Checking archive", "pre-restore backup": "Pre-restore backup",
+    restoring: "Restoring", verifying: "Verifying counts"
+  };
 
   function restoreDuration(durationMs) {
     if (!Number.isFinite(durationMs) || durationMs < 0) return "Unavailable";
@@ -59,12 +107,19 @@
   }
 
   function restoreResultMessage(record) {
-    if (record.status === "completed") return "The Agent confirmed the Local Restore completed.";
+    const destination = destinationForTarget(record.target);
+    const local = destination === DESTINATIONS.local;
+    const name = local ? "Local Restore" : `${destination.label} restore`;
+    if (record.status === "completed") {
+      const verified = record.verification?.ok === true ? " Collection counts PASSED." : "";
+      const backup = record.preRestoreBackup ? ` Pre-restore backup: ${record.preRestoreBackup}.` : "";
+      return `The Agent confirmed the ${name} completed.${verified}${backup}`;
+    }
     const reason = RESTORE_FAILURE_REASONS.get(record.errorCategory);
     if (RESTORE_UNCERTAIN.has(record.status)) {
       return `${reason || "The outcome is unresolved."} Keep the Agent online and do not run another restore until the operation is reconciled.`;
     }
-    return `${reason || "The Agent reported a failed restore."} Check the local target before starting another restore.`;
+    return `${reason || "The Agent reported a failed restore."} Check ${local ? "the local target" : destination.target} before starting another restore.`;
   }
 
   function createRestorePanel(documentRef, controller) {
@@ -92,8 +147,72 @@
     }
 
     function updateButton(state = controller.snapshot()) {
-      button.disabled = !canUseForm(state) || destination.value !== "local" || !checkbox.checked ||
-        phrase.value !== CONFIRMATION || !state.restoreEligible.some((item) => item.archive === archive.value && item.verified === true);
+      const phraseLabel = byId("restoreRequiredPhrase");
+      if (phraseLabel) phraseLabel.textContent = (destinationFor(destination.value) || DESTINATIONS.local).phrase(archive.value);
+      button.disabled = !canUseForm(state) || !destinationFor(destination.value) || !checkbox.checked ||
+        phrase.value !== confirmationFor(destination.value, archive.value) ||
+        !state.restoreEligible.some((item) => item.archive === archive.value && item.verified === true);
+    }
+
+    const setText = (id, text) => { const element = byId(id); if (element) element.textContent = text; };
+
+    // Switches every destination-specific text; the required phrase is shown exactly as it must be typed.
+    function applyDestination() {
+      const selected = destinationFor(destination.value) || DESTINATIONS.local;
+      setText("restoreSubheading", selected.subheading);
+      setText("restoreWarningTitle", selected.warningTitle);
+      setText("restoreWarningText", selected.warning);
+      setText("restoreTargetLabel", selected.targetLabel);
+      const target = byId("restoreTarget");
+      if (target) target.value = selected.target;
+      setText("restoreTargetConfirmText", selected.checkbox);
+      setText("restoreRequiredPhrase", selected.phrase(archive.value));
+      button.textContent = selected.button;
+    }
+
+    function selectedArchiveItem() {
+      return controller.snapshot().restoreEligible.find((entry) => entry.archive === archive.value);
+    }
+
+    function renderVerification(record) {
+      const container = byId("restoreResultVerification");
+      if (!container) return;
+      container.replaceChildren();
+      const verification = record.verification;
+      container.hidden = !verification || !Array.isArray(verification.rows);
+      if (container.hidden) return;
+      const heading = documentRef.createElement("p");
+      heading.textContent = `Count verification: ${verification.ok ? "PASSED" : "FAILED"}`;
+      container.appendChild(heading);
+      const table = documentRef.createElement("table");
+      table.className = "table table-sm restore-verification-table";
+      const head = documentRef.createElement("tr");
+      for (const label of ["Collection", "Expected", "Actual", "Status"]) {
+        const cell = documentRef.createElement("th");
+        cell.textContent = label;
+        head.appendChild(cell);
+      }
+      table.appendChild(head);
+      for (const row of verification.rows) {
+        const tr = documentRef.createElement("tr");
+        for (const value of [row.collection, String(row.expected), row.actual === null ? "-" : String(row.actual), row.status]) {
+          const cell = documentRef.createElement("td");
+          cell.textContent = value;
+          tr.appendChild(cell);
+        }
+        table.appendChild(tr);
+      }
+      container.appendChild(table);
+      if (Array.isArray(verification.skipped) && verification.skipped.length) {
+        const skipped = documentRef.createElement("p");
+        skipped.textContent = `Skipped (session data, not restored, left unchanged): ${verification.skipped.join(", ")}`;
+        container.appendChild(skipped);
+      }
+      if (Array.isArray(verification.extra) && verification.extra.length) {
+        const extra = documentRef.createElement("p");
+        extra.textContent = `Collections not in the archive (left unchanged): ${verification.extra.join(", ")}`;
+        container.appendChild(extra);
+      }
     }
 
     function resetForm(record) {
@@ -109,10 +228,14 @@
     }
 
     function showResult(record) {
+      const selected = destinationForTarget(record.target);
+      setText("restoreResultTitle", `${selected === DESTINATIONS.local ? "Local Restore" : selected.label} Result`);
+      setText("restoreResultDestination", `${selected.label} · ${selected.target} · ${selected.location}`);
       byId("restoreResultArchive").textContent = record.archive || "Unavailable";
       byId("restoreResultStatus").textContent = RESTORE_LABELS[record.status];
       byId("restoreResultDuration").textContent = restoreDuration(record.durationMs);
       byId("restoreResultMessage").textContent = restoreResultMessage(record);
+      renderVerification(record);
       if (!resultDialog.open) resultDialog.showModal();
     }
 
@@ -121,14 +244,16 @@
       history.hidden = items.length === 0;
       historyEmpty.hidden = !history.hidden;
       historyEmpty.textContent = !state.paired ? "Pair the Agent to load restore history."
-        : state.restoreStatus !== "ready" ? "Restore history is unavailable." : "No Local Restore records are available.";
+        : state.restoreStatus !== "ready" ? "Restore history is unavailable." : "No restore records are available.";
       history.replaceChildren();
       for (const item of items) {
         const row = documentRef.createElement("li");
         const name = documentRef.createElement("code");
         const summary = documentRef.createElement("span");
         name.textContent = item.archive || "Archive unavailable";
-        summary.textContent = [RESTORE_LABELS[item.status] || "Status unavailable",
+        summary.textContent = [destinationForTarget(item.target).target,
+          RESTORE_LABELS[item.status] || "Status unavailable",
+          item.verification ? `Counts ${item.verification.ok ? "PASSED" : "FAILED"}` : null,
           global.LocalBackupDashboard.formatTimestamp(item.completedAt || item.startedAt),
           Number.isFinite(item.durationMs) ? restoreDuration(item.durationMs) : null].filter(Boolean).join(" · ");
         row.appendChild(name);
@@ -163,12 +288,15 @@
       renderHistory(state);
       spinner.hidden = !RESTORE_PENDING.has(operation?.status);
       status.textContent = RESTORE_LABELS[operation?.status] || (state.paired && state.restoreStatus === "unavailable" ? "Status unavailable" : "Ready");
+      const operationDestination = operation ? destinationForTarget(operation.target) : null;
+      const stageText = operation && RESTORE_PENDING.has(operation.status) && STAGE_LABELS[operation.stage]
+        ? ` · Stage: ${STAGE_LABELS[operation.stage]}` : "";
       detail.textContent = state.restoreStatus === "unavailable" && operation && RESTORE_PENDING.has(operation.status)
         ? "The latest status is unavailable. Keep the Agent online and do not resubmit."
         : state.restoreMessage || (operation
-        ? `${operation.archive || "Archive unavailable"} · Local target ${FIXED_TARGET}${RESTORE_UNCERTAIN.has(operation.status) ? " · Do not resubmit." : ""}`
+        ? `${operation.archive || "Archive unavailable"} · ${operationDestination === DESTINATIONS.local ? "Local target" : operationDestination.label} ${operationDestination.target}${stageText}${RESTORE_UNCERTAIN.has(operation.status) ? " · Do not resubmit." : ""}`
         : state.paired && state.restoreStatus === "unavailable" ? "Restore is blocked until the Agent confirms its status."
-          : "This action never restores to Production or Atlas.");
+          : (destinationFor(destination.value) || DESTINATIONS.local).footnote);
 
       if (submitted?.restoreId && (RESTORE_RESOLVED.has(submitted.status) || RESTORE_UNCERTAIN.has(submitted.status))) {
         const resolved = RESTORE_RESOLVED.has(submitted.status);
@@ -190,25 +318,48 @@
       }
 
       archive.disabled = checkbox.disabled = phrase.disabled = !canUseForm(state);
+      destination.disabled = !canUseForm(state);
+      applyDestination();
       updateButton(state);
     }
 
-    archive.addEventListener("change", () => updateButton());
-    destination.addEventListener("change", () => updateButton());
+    archive.addEventListener("change", () => { applyDestination(); updateButton(); });
+    destination.addEventListener("change", () => {
+      // A new destination needs fresh confirmations.
+      checkbox.checked = false;
+      phrase.value = "";
+      applyDestination();
+      render(controller.snapshot());
+    });
     checkbox.addEventListener("change", () => updateButton());
     phrase.addEventListener("input", () => updateButton());
     button.addEventListener("click", () => {
       updateButton();
       if (button.disabled || confirmation.open) return;
+      const selected = destinationFor(destination.value);
       byId("restoreConfirmArchive").textContent = archive.value;
+      setText("restoreConfirmationTitle", selected === DESTINATIONS.local ? "Confirm Local Restore" : `Confirm ${selected.label} Restore`);
+      setText("restoreConfirmDestination", selected.label);
+      setText("restoreConfirmTarget", selected.target);
+      setText("restoreConfirmLocationLabel", selected.locationLabel);
+      setText("restoreConfirmLocation", selected.location);
+      setText("restoreReplacementText", selected.replacement(selectedArchiveItem()));
+      const note = byId("restorePreBackupNote");
+      if (note) {
+        note.hidden = destination.value !== "production";
+        note.textContent = destination.value === "production"
+          ? "An automatic, verified pre-restore backup of fyp_db runs first. If it fails, nothing is restored." : "";
+      }
       confirmation.showModal();
     });
     byId("cancelLocalRestore").addEventListener("click", () => confirmation.close());
     byId("confirmLocalRestore").addEventListener("click", () => {
       updateButton();
       if (!confirmation.open || button.disabled || byId("restoreConfirmArchive").textContent !== archive.value) return;
+      const selected = destinationFor(destination.value);
+      if (!selected || byId("restoreConfirmTarget")?.textContent !== selected.target) return;
       confirmation.close();
-      void controller.runRestore({ archive: archive.value, confirmTarget: FIXED_TARGET, confirmRestore: phrase.value });
+      void controller.runRestore({ archive: archive.value, target: selected.target, confirmTarget: selected.target, confirmRestore: phrase.value });
     });
     byId("closeRestoreResult").addEventListener("click", () => resultDialog.close());
     resultDialog.addEventListener("close", () => {
@@ -222,7 +373,6 @@
   }
 
   function init(documentRef = global.document) {
-    if (global.ProductionRestoreDashboard?.isMonitorMode()) return;
     const root = documentRef && documentRef.getElementById("backupRecoveryRoot");
     if (!root || !global.LocalBackupDashboard) return;
     const denied = documentRef.getElementById("backupRecoveryDenied");
@@ -378,11 +528,6 @@
       }, 30000);
       let lastConnected = false;
       unsubscribe = controller.subscribe((state) => {
-        global.ProductionRestoreDashboard?.setArchiveState?.({
-          paired: state.paired,
-          status: state.restoreEligibility,
-          items: state.restoreEligible
-        });
         render(state);
         if (state.paired && !lastConnected && !restoreLoadedForSession) {
           restoreLoadedForSession = true;
@@ -446,7 +591,7 @@
     }).catch(() => { denied.hidden = false; });
   }
 
-  const api = { init, createRestorePanel, FIXED_TARGET, CONFIRMATION, privilegedJson, verifyPrivilegedSession };
+  const api = { init, createRestorePanel, FIXED_TARGET, CONFIRMATION, DESTINATIONS, confirmationFor, privilegedJson, verifyPrivilegedSession };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (global) global.BackupRecoveryPage = api;
   if (global && global.document) init(global.document);

@@ -2,9 +2,8 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
+// backup-recovery.html no longer embeds the Phase 6.3.6 production panel or loads these scripts;
+// the page uses scripts/restore-atlas.js instead. These tests cover the retained modules directly.
 const { createMonitor, restoreCredentials, OPERATION_ID } = require("../public/js/production-restore-monitor");
 const { handoff, previewRows, progress } = require("../public/js/production-restore-view");
 
@@ -12,42 +11,7 @@ const OPERATION = "12345678-1234-1234-1234-123456789012";
 const ARCHIVE = "fyp_db_backup_2026-12-01_173443.archive.gz";
 const DIGEST = "a".repeat(64);
 const TOKEN = "read-only.token";
-const read = (filename) => readFileSync(path.join(__dirname, "..", "public", filename), "utf8");
 const response = (data, status = 200) => ({ ok: status < 300, status, json: async () => data });
-
-function dashboard(mode = "", { availability = () => response({ enabled: true }) } = {}) {
-  function element() {
-    return {
-      hidden: true, value: "", textContent: "", children: [], listeners: {},
-      appendChild(child) { this.children.push(child); },
-      replaceChildren(...children) { this.children = children; },
-      addEventListener(name, handler) { this.listeners[name] = handler; },
-      setAttribute(name, value) { this[name] = value; },
-      focus() {},
-    };
-  }
-  const nodes = new Map([...read("backup-recovery.html").matchAll(/id="([^"]+)"/g)].map(([, id]) => [id, element()]));
-  nodes.get("restoreDestination").value = "local";
-  const requests = [];
-  const copied = [];
-  const window = {
-    location: { hostname: "example.test", search: mode },
-    document: { getElementById: (id) => nodes.get(id) || null, createElement: element },
-    fetch: async (url, options) => {
-      requests.push({ url, options });
-      return url.endsWith("/availability") ? availability() : response({});
-    },
-    navigator: { clipboard: { writeText: async (text) => { copied.push(text); } } },
-    addEventListener() {},
-    setInterval: () => 1,
-    clearInterval() {}
-  };
-  const context = vm.createContext({ window, URLSearchParams, AbortController });
-  for (const file of ["production-restore-monitor", "production-restore-view", "production-restore-dashboard", "backup-recovery"]) {
-    vm.runInContext(read(`js/${file}.js`), context);
-  }
-  return { nodes, requests, window, copied };
-}
 
 function currentPlan(overrides = {}) {
   const base = {
@@ -62,94 +26,6 @@ function currentPlan(overrides = {}) {
   };
   return base;
 }
-
-test("production preparation waits for the paired Agent's Verified list and explicitly copies only the prepared archive", async () => {
-  const { nodes, requests, window, copied } = dashboard();
-  assert.equal(nodes.get("localRestorePanel").hidden, false);
-  assert.equal(nodes.get("productionRestorePanel").hidden, true);
-  assert.equal(requests.length, 0);
-  nodes.get("restoreDestination").value = "production";
-  nodes.get("restoreDestination").listeners.change();
-  await new Promise(setImmediate);
-  assert.equal(nodes.get("productionRestorePanel").hidden, false);
-  assert.equal(nodes.get("localRestorePanel").hidden, true);
-  assert.equal(requests[0].options.method, "GET");
-  const archive = nodes.get("productionArchiveSelect");
-  const prepare = nodes.get("productionPrepare");
-  const reason = nodes.get("productionPrepareReason");
-  const copyPlan = nodes.get("productionCopyPlanCommand");
-  const command = nodes.get("productionPlanCommand");
-  const handoffPanel = nodes.get("productionPrepareHandoff");
-  const setArchiveState = window.ProductionRestoreDashboard.setArchiveState;
-  assert.equal(prepare.disabled, true);
-  assert.match(reason.textContent, /Pair the Local Backup Agent/);
-  setArchiveState({ paired: true, status: "loading", items: [] });
-  assert.equal(prepare.disabled, true);
-  assert.match(reason.textContent, /Waiting for the Agent/);
-  setArchiveState({ paired: true, status: "unavailable", items: [] });
-  assert.equal(prepare.disabled, true);
-  assert.match(reason.textContent, /could not load/);
-  setArchiveState({ paired: true, status: "ready", items: [] });
-  assert.equal(prepare.disabled, true);
-  assert.match(reason.textContent, /no eligible Verified archives/);
-  setArchiveState({ paired: true, status: "ready", items: [
-    { archive: ARCHIVE, verified: true }, { archive: "unsafe.ps1", verified: true }, { archive: "excluded", verified: false }
-  ] });
-  assert.deepEqual(archive.children.map((option) => option.value), ["", ARCHIVE]);
-  assert.equal(prepare.disabled, true);
-  assert.match(reason.textContent, /Select a Verified archive/);
-  archive.value = ARCHIVE;
-  archive.listeners.change();
-  assert.equal(prepare.disabled, false);
-  assert.equal(handoffPanel.hidden, true);
-  assert.equal(command.textContent, "");
-  prepare.listeners.click();
-  assert.equal(handoffPanel.hidden, false);
-  assert.equal(command.textContent, `node scripts/production-restore.js publish-plan ${ARCHIVE}`);
-  assert.deepEqual(copied, []);
-  await copyPlan.listeners.click();
-  assert.deepEqual(copied, [command.textContent]);
-  setArchiveState({ paired: false, status: "ready", items: [{ archive: ARCHIVE, verified: true }] });
-  assert.equal(prepare.disabled, true);
-  assert.equal(handoffPanel.hidden, true);
-  assert.equal(command.textContent, "");
-  await copyPlan.listeners.click();
-  assert.equal(copied.length, 1);
-  assert.equal(requests.length, 1);
-});
-
-test("production preparation stays disabled unless dashboard availability is explicitly enabled", async () => {
-  for (const [availability, matcher] of [
-    [() => response({ enabled: false, reason: "disabled" }), /recovery is disabled/],
-    [() => response({ enabled: false, reason: "configuration-required" }), /configuration is incomplete/],
-    [() => response({}, 503), /availability could not be confirmed/],
-    [() => response({ enabled: "true" }), /availability could not be confirmed/]
-  ]) {
-    const { nodes, window } = dashboard("", { availability });
-    nodes.get("restoreDestination").value = "production";
-    nodes.get("restoreDestination").listeners.change();
-    assert.match(nodes.get("productionPrepareReason").textContent, /Checking production/);
-    await new Promise(setImmediate);
-    window.ProductionRestoreDashboard.setArchiveState({
-      paired: true, status: "ready", items: [{ archive: ARCHIVE, verified: true }]
-    });
-    nodes.get("productionArchiveSelect").value = ARCHIVE;
-    nodes.get("productionArchiveSelect").listeners.change();
-    assert.equal(nodes.get("productionPrepare").disabled, true);
-    assert.match(nodes.get("productionPrepareReason").textContent, matcher);
-  }
-});
-
-test("monitor mode keeps the privileged dashboard hidden and reveals only token entry", async () => {
-  const { nodes, requests } = dashboard("?production-monitor=1");
-  await new Promise(setImmediate);
-  assert.equal(nodes.get("backupRecoveryRoot").hidden, true);
-  assert.equal(nodes.get("productionRestoreMonitorRoot").hidden, false);
-  assert.equal(nodes.get("productionMonitorControls").hidden, false);
-  assert.equal(nodes.get("productionOperationSummary").hidden, true);
-  assert.equal(nodes.get("productionRestoreMonitorSlot").children[0], nodes.get("productionRestorePanel"));
-  assert.equal(requests.every(({ url }) => url.endsWith("/availability")), true);
-});
 
 test("monitor reconnects from tab storage while keeping the bearer out of the URL and rejecting duplicate polls", async () => {
   const storage = new Map();

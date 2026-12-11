@@ -28,6 +28,12 @@ const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const MAX_PENDING_PAIRINGS = 10;
 const MAX_PENDING_DEVICE_CHALLENGES = 50;
 const RESTORE_TARGET = "fyp_restore_test";
+// Restore destinations. Local uses restore-database.js; drill and production use restore-atlas.js.
+const ATLAS_DRILL_TARGET = "fyp_db_restore_drill";
+const ATLAS_PRODUCTION_TARGET = "fyp_db";
+const RESTORE_TARGETS = new Set([RESTORE_TARGET, ATLAS_DRILL_TARGET, ATLAS_PRODUCTION_TARGET]);
+const ATLAS_PROGRESS_PREFIX = "@@restore-atlas ";
+const ATLAS_STAGES = new Set(["verifying archive", "pre-restore backup", "restoring", "verifying"]);
 const PAIRING_TICKET_CONSUME_PATH = "/api/local-backup/pairing-ticket/consume";
 const OPERATION_TICKET_CONSUME_PATH = "/api/privileged-access/operation-ticket/consume";
 const MAX_REQUEST_BYTES = 1024;
@@ -40,7 +46,7 @@ const MAX_RESTORE_JOURNAL_BYTES = 16 * 1024 * 1024;
 const RESTORE_ERROR_CATEGORIES = new Set([
   "restore_process_start_failed", "restore_process_failed", "restore_termination_uncertain",
   "restore_outcome_uncertain", "restore_lock_release_unconfirmed", "restore_history_unavailable",
-  "operation_lock_uncertain"
+  "operation_lock_uncertain", "pre_restore_backup_failed", "restore_verification_failed"
 ]);
 const RUN_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ARCHIVE_NAME_PATTERN = /^fyp_db_backup_\d{4}-\d{2}-\d{2}_\d{6}\.archive\.gz(?:\.inprogress)?$/;
@@ -261,13 +267,37 @@ function safeArchiveName(value) {
   return ARCHIVE_NAME_PATTERN.test(basename) ? basename : null;
 }
 
+function restoreConfirmationPhrase(target, archive) {
+  return target === RESTORE_TARGET ? `RESTORE ${RESTORE_TARGET}` : `RESTORE ${target} ${archive}`;
+}
+
+// Count comparison reported by restore-atlas.js. Anything malformed is dropped, never rendered.
+function safeVerification(value) {
+  if (!value || typeof value !== "object" || typeof value.ok !== "boolean" || !Array.isArray(value.rows) || value.rows.length > 200) return null;
+  const count = (n) => (Number.isSafeInteger(n) && n >= 0 ? n : null);
+  const rows = [];
+  for (const row of value.rows) {
+    if (!row || typeof row.collection !== "string" || !/^[^\0$]{1,120}$/.test(row.collection) ||
+        count(row.expected) === null || !["OK", "OK (TTL expiry)", "MISMATCH", "MISSING"].includes(row.status)) return null;
+    rows.push({ collection: row.collection, expected: row.expected, actual: count(row.actual), status: row.status });
+  }
+  const names = (list) => (Array.isArray(list) ? list.filter((name) => typeof name === "string" && name.length <= 120).slice(0, 50) : []);
+  return { ok: value.ok, rows, extra: names(value.extra), skipped: names(value.skipped) };
+}
+
 function publicRestoreRecord({ restoreId = null, status = "idle", archive = null, target = null,
-  startedAt = null, completedAt = null, errorCategory = null } = {}) {
-  return {
+  startedAt = null, completedAt = null, errorCategory = null, stage = null, verification = null, preRestoreBackup = null } = {}) {
+  const record = {
     restoreId, status, archive, target, startedAt, completedAt,
     durationMs: startedAt && completedAt ? Math.max(0, Date.parse(completedAt) - Date.parse(startedAt)) : null,
     errorCategory
   };
+  // Atlas-only details are added only when present, so Local records keep their existing shape.
+  if (ATLAS_STAGES.has(stage)) record.stage = stage;
+  const safe = safeVerification(verification);
+  if (safe) record.verification = safe;
+  if (isBackupFilename(preRestoreBackup)) record.preRestoreBackup = preRestoreBackup;
+  return record;
 }
 
 function readRestoreJournal(filename) {
@@ -284,10 +314,10 @@ function readRestoreJournal(filename) {
       const completedAt = safeTimestamp(row.completedAt);
       if (typeof row.restoreId !== "string" || !RUN_ID_PATTERN.test(row.restoreId) ||
           !isBackupFilename(row.archive) || safeArchiveName(row.archive) !== row.archive ||
-          row.target !== RESTORE_TARGET || !startedAt) throw new Error();
+          !RESTORE_TARGETS.has(row.target) || !startedAt) throw new Error();
       if (row.status === "starting") {
         if (prior || row.completedAt !== null || row.errorCategory !== null) throw new Error();
-      } else if (prior?.status !== "starting" || prior.archive !== row.archive || prior.startedAt !== startedAt ||
+      } else if (prior?.status !== "starting" || prior.archive !== row.archive || prior.target !== row.target || prior.startedAt !== startedAt ||
           !completedAt || (row.status === "completed" ? row.errorCategory !== null :
             !["failed", "unknown"].includes(row.status) || !RESTORE_ERROR_CATEGORIES.has(row.errorCategory))) {
         throw new Error();
@@ -481,7 +511,7 @@ function readLock(lockPath) {
       runId: typeof record.runId === "string" && RUN_ID_PATTERN.test(record.runId) ? record.runId : null,
       operation: record.operation === "restore" ? "restore" : "backup",
       archive: safeArchiveName(record.archive),
-      target: record.target === RESTORE_TARGET ? RESTORE_TARGET : null,
+      target: RESTORE_TARGETS.has(record.target) ? record.target : null,
       startedAt: safeTimestamp(record.acquiredAtUtc)
     };
   } catch (error) {
@@ -537,6 +567,15 @@ function createLocalBackupAgent(options = {}) {
   const restoreJournalPath = path.join(backupDirectory, "restore-history.jsonl");
   const backupScript = path.resolve(options.backupScript || path.join(root, "scripts", "backup-database.js"));
   const restoreScript = path.resolve(options.restoreScript || path.join(root, "scripts", "restore-database.js"));
+  const atlasRestoreScript = path.resolve(options.atlasRestoreScript || path.join(root, "scripts", "restore-atlas.js"));
+  // What a production restore of an archive would replace and skip (skip list lives in restore-atlas.js).
+  const readArchivePlan = options.readArchivePlan || ((archivePath) => {
+    const atlas = require("./restore-atlas");
+    const inventory = atlas.readArchiveInventory(archivePath);
+    const plan = atlas.productionRestorePlan(inventory);
+    return { collectionCount: inventory.length, replace: plan.replace.map((e) => e.name), skip: plan.skip.map((e) => e.name) };
+  });
+  const archivePlanCache = new Map();
   const deviceTrustPath = path.resolve(options.deviceTrustPath || path.join(backupDirectory, "agent-device-trust.json"));
   const nodeExecutable = options.nodeExecutable || NODE_EXECUTABLE;
   const nodeDirectory = path.dirname(nodeExecutable);
@@ -584,6 +623,26 @@ function createLocalBackupAgent(options = {}) {
 
   function runHistory() { return latestRunRecords(rows()).map(publicRun).filter(Boolean).slice(0, MAX_HISTORY_ITEMS); }
 
+  // Collections a production restore would replace and skip, shown in the confirmation dialog.
+  function archivePlan(archivePath, size) {
+    const archive = safeArchiveName(archivePath);
+    const unknown = { collectionCount: null, productionReplace: null, productionSkipped: null };
+    if (!archive) return unknown;
+    const key = `${archive}:${size}`;
+    if (!archivePlanCache.has(key)) {
+      let result = unknown;
+      try {
+        const plan = readArchivePlan(path.join(backupDirectory, archive));
+        const names = (list) => (Array.isArray(list) && list.length <= 200 && list.every((name) => typeof name === "string" && name.length <= 120) ? list : null);
+        if (Number.isSafeInteger(plan.collectionCount) && plan.collectionCount > 0 && names(plan.replace) && names(plan.skip)) {
+          result = { collectionCount: plan.collectionCount, productionReplace: plan.replace, productionSkipped: plan.skip };
+        }
+      } catch { /* unknown */ }
+      archivePlanCache.set(key, result);
+    }
+    return archivePlanCache.get(key);
+  }
+
   function verifiedBackups() {
     return readVerifiedArchiveRecords(backupDirectory, executionLogPath)
       .map((record) => ({
@@ -592,6 +651,7 @@ function createLocalBackupAgent(options = {}) {
         startedAt: safeTimestamp(record.startTimestampUtc),
         completedAt: safeTimestamp(record.completionTimestampUtc),
         archiveSizeBytes: record.archiveSizeBytes,
+        ...archivePlan(record.archivePath, record.archiveSizeBytes),
         verified: true,
         validationStatus: "passed"
       }))
@@ -813,14 +873,14 @@ function createLocalBackupAgent(options = {}) {
     return null;
   }
 
-  function acquireRestoreLock(restoreId, archive) {
+  function acquireRestoreLock(restoreId, archive, target) {
     const lockRecord = {
       runId: restoreId,
       pid: process.pid,
       acquiredAtUtc: new Date(now()).toISOString(),
       operation: "restore",
       archive,
-      target: RESTORE_TARGET
+      target
     };
     let descriptor;
     try {
@@ -850,18 +910,20 @@ function createLocalBackupAgent(options = {}) {
     catch { return false; }
   }
 
-  function startRestore(archive, archivePath, restoreId = crypto.randomUUID()) {
+  function startRestore(archive, archivePath, restoreId = crypto.randomUUID(), target = RESTORE_TARGET) {
     const startedAt = new Date(now()).toISOString();
+    const atlas = target !== RESTORE_TARGET;
     const restore = {
       restoreId,
       status: "starting",
-      publicRecord: publicRestoreRecord({ restoreId, status: "starting", archive, target: RESTORE_TARGET, startedAt }),
+      publicRecord: publicRestoreRecord({ restoreId, status: "starting", archive, target, startedAt }),
       child: null,
       completion: null,
-      resolveCompletion: null
+      resolveCompletion: null,
+      failedStage: null
     };
     restore.completion = new Promise((resolve) => { restore.resolveCompletion = resolve; });
-    const lock = acquireRestoreLock(restoreId, archive);
+    const lock = acquireRestoreLock(restoreId, archive, target);
     if (!lock) return { restore, conflict: true };
     const journal = readRestoreJournal(restoreJournalPath);
     if (uncertainRestore(journal)) throw new Error("Restore history requires review.");
@@ -870,7 +932,7 @@ function createLocalBackupAgent(options = {}) {
       return { restore, duplicate: true };
     }
     try {
-      appendRestoreRecord(restoreJournalPath, restore.publicRecord, 1024);
+      appendRestoreRecord(restoreJournalPath, restore.publicRecord, 8192);
     } catch {
       restorePersistenceFailure = publicRestoreRecord({
         ...restore.publicRecord, status: "unknown", errorCategory: "restore_history_unavailable"
@@ -888,7 +950,7 @@ function createLocalBackupAgent(options = {}) {
         // Record the outcome before releasing the lock. If the write fails, leave the lock in place.
         const journal = readRestoreJournal(restoreJournalPath);
         const accepted = journal.records.get(restoreId);
-        if (journal.uncertain || accepted?.status !== "starting" ||
+        if (journal.uncertain || accepted?.status !== "starting" || accepted.target !== record.target ||
             accepted.archive !== record.archive || accepted.startedAt !== record.startedAt) throw new Error();
         appendRestoreRecord(restoreJournalPath, record);
         if (releaseLock && !releaseRestoreLock(restoreId)) {
@@ -909,12 +971,28 @@ function createLocalBackupAgent(options = {}) {
     };
 
     try {
-      restore.child = spawnProcess(nodeExecutable, [restoreScript,
-        "--archive", archivePath,
-        "--target", RESTORE_TARGET,
-        "--confirm-target", RESTORE_TARGET,
-        "--confirm-restore", `RESTORE ${RESTORE_TARGET}`
-      ], { cwd: root, env: operationChildEnvironment(true), windowsHide: true, stdio: "ignore" });
+      if (atlas) {
+        // restore-atlas.js receives the phrase the Agent already validated, and runs its
+        // production pre-restore backup under this restore's shared lock.
+        restore.child = spawnProcess(nodeExecutable, [atlasRestoreScript, archive,
+          ...(target === ATLAS_DRILL_TARGET ? ["--drill"] : []),
+          "--confirm", restoreConfirmationPhrase(target, archive),
+          "--progress-json"
+        ], {
+          cwd: root,
+          env: { ...operationChildEnvironment(true), FYP_RESTORE_HELD_LOCK_ID: restoreId },
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"]
+        });
+        watchAtlasProgress(restore);
+      } else {
+        restore.child = spawnProcess(nodeExecutable, [restoreScript,
+          "--archive", archivePath,
+          "--target", RESTORE_TARGET,
+          "--confirm-target", RESTORE_TARGET,
+          "--confirm-restore", `RESTORE ${RESTORE_TARGET}`
+        ], { cwd: root, env: operationChildEnvironment(true), windowsHide: true, stdio: "ignore" });
+      }
     } catch {
       finish("failed", "restore_process_start_failed", true);
       return { restore, startError: true };
@@ -934,10 +1012,46 @@ function createLocalBackupAgent(options = {}) {
       } else if (code === 0) {
         finish("completed", null, true);
       } else {
-        finish("failed", "restore_process_failed", true);
+        finish("failed", atlasFailureCategory(restore), true);
       }
     });
     return { restore, startError: false };
+  }
+
+  function atlasFailureCategory(restore) {
+    if (restore.failedStage === "pre-restore backup") return "pre_restore_backup_failed";
+    if (restore.failedStage === "count verification" || restore.publicRecord.verification?.ok === false) return "restore_verification_failed";
+    return "restore_process_failed";
+  }
+
+  // Reads only "@@restore-atlas {json}" lines from restore-atlas.js stdout; all other output is discarded.
+  function watchAtlasProgress(restore) {
+    const { stdout, stderr } = restore.child;
+    if (stderr && typeof stderr.resume === "function") stderr.resume();
+    if (!stdout || typeof stdout.on !== "function") return;
+    let buffer = "";
+    stdout.on("data", (chunk) => {
+      buffer += chunk.toString("utf8");
+      if (buffer.length > MAX_JSONL_LINE_BYTES && !buffer.includes("\n")) buffer = "";
+      let index;
+      while ((index = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, index).trim();
+        buffer = buffer.slice(index + 1);
+        if (!line.startsWith(ATLAS_PROGRESS_PREFIX) || line.length > MAX_JSONL_LINE_BYTES) continue;
+        let event;
+        try { event = JSON.parse(line.slice(ATLAS_PROGRESS_PREFIX.length)); } catch { continue; }
+        if (!event || typeof event !== "object") continue;
+        if (typeof event.failedStage === "string") restore.failedStage = event.failedStage.slice(0, 64);
+        const update = {};
+        if (ATLAS_STAGES.has(event.stage)) update.stage = event.stage;
+        const verification = safeVerification(event.verification);
+        if (verification) update.verification = verification;
+        if (isBackupFilename(event.preRestoreBackup)) update.preRestoreBackup = event.preRestoreBackup;
+        if (Object.keys(update).length && activeRestore === restore) {
+          restore.publicRecord = publicRestoreRecord({ ...restore.publicRecord, ...update });
+        }
+      }
+    });
   }
 
   function startBackup() {
@@ -1210,11 +1324,20 @@ function createLocalBackupAgent(options = {}) {
       }
       const conflict = conflictForExistingLock();
       if (conflict) { sendJson(res, 409, { error: "An existing or uncertain backup/restore lock blocks a new operation." }, origin, true); return; }
-      if (body.target !== RESTORE_TARGET || body.confirmTarget !== RESTORE_TARGET || body.confirmRestore !== `RESTORE ${RESTORE_TARGET}`) {
-        sendJson(res, 400, { error: `Restore requires target and confirmations to exactly match ${RESTORE_TARGET}.` }, origin, true); return;
+      const target = body.target;
+      if (typeof target !== "string" || !RESTORE_TARGETS.has(target)) {
+        sendJson(res, 400, { error: "Restore target is not permitted." }, origin, true); return;
       }
-      try { validateRestoreTarget(body.target); }
-      catch { sendJson(res, 400, { error: "Restore target is not permitted." }, origin, true); return; }
+      if (body.confirmTarget !== target || typeof body.archive !== "string" ||
+          body.confirmRestore !== restoreConfirmationPhrase(target, body.archive)) {
+        sendJson(res, 400, { error: `Restore requires target and confirmations to exactly match: ${restoreConfirmationPhrase(target, safeArchiveName(body.archive) || "<archive>")}.` }, origin, true); return;
+      }
+      if (target === RESTORE_TARGET) {
+        try { validateRestoreTarget(target); }
+        catch { sendJson(res, 400, { error: "Restore target is not permitted." }, origin, true); return; }
+      } else if (scoped) {
+        sendJson(res, 503, { error: "Atlas restore is not available in Scoped Local mode." }, origin, true); return;
+      }
       if (body.clientRequestId !== undefined &&
           (typeof body.clientRequestId !== "string" || !RUN_ID_PATTERN.test(body.clientRequestId))) {
         sendJson(res, 400, { error: "Restore request identifier must be a UUID." }, origin, true); return;
@@ -1223,18 +1346,18 @@ function createLocalBackupAgent(options = {}) {
       if (!archive || archive !== body.archive) { sendJson(res, 400, { error: "Select an eligible verified archive by filename." }, origin, true); return; }
       const eligible = verifiedBackups().find((item) => item.archive === archive);
       if (!eligible) { sendJson(res, 409, { error: "Selected archive is no longer verified or eligible for restore." }, origin, true); return; }
-      if (!fs.existsSync(nodeExecutable) || !fs.existsSync(restoreScript)) {
+      if (!fs.existsSync(nodeExecutable) || !fs.existsSync(target === RESTORE_TARGET ? restoreScript : atlasRestoreScript)) {
         sendJson(res, 503, { error: "Configured Node.js runtime or restore entry point is unavailable." }, origin, true); return;
       }
       const archivePath = path.resolve(backupDirectory, archive);
       if (path.dirname(archivePath) !== backupDirectory) { sendJson(res, 400, { error: "Archive path is not permitted." }, origin, true); return; }
       let started;
-      try { started = startRestore(archive, archivePath, body.clientRequestId?.toLowerCase()); }
+      try { started = startRestore(archive, archivePath, body.clientRequestId?.toLowerCase(), target); }
       catch { sendJson(res, 503, { error: "Restore operation lock or history could not be safely established." }, origin, true); return; }
       if (started.duplicate) { sendJson(res, 409, { error: "Restore request was already recorded.", restoreId: started.restore.restoreId }, origin, true); return; }
       if (started.conflict) { sendJson(res, 409, { error: "Another or uncertain operation holds the shared execution lock." }, origin, true); return; }
       if (started.startError) { sendJson(res, 503, { error: "Restore process could not be started." }, origin, true); return; }
-      sendJson(res, 202, { restoreId: started.restore.restoreId, status: started.restore.status, archive, target: RESTORE_TARGET }, origin, true); return;
+      sendJson(res, 202, { restoreId: started.restore.restoreId, status: started.restore.status, archive, target }, origin, true); return;
     }
     if (req.method === "POST" && pathname === "/backup/run") {
       try { await readRequestBody(req); } catch (error) { sendJson(res, error.statusCode || 400, { error: error.message }, origin, true); return; }

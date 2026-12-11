@@ -542,12 +542,13 @@
       return eligibilityReady && statusReady;
     }
 
-    async function runRestore({ archive, confirmTarget, confirmRestore } = {}) {
-      const fixedTarget = "fyp_restore_test";
-      const phrase = `RESTORE ${fixedTarget}`;
+    async function runRestore({ archive, target = "fyp_restore_test", confirmTarget, confirmRestore } = {}) {
+      // Local keeps its fixed phrase; Atlas drill and production include the archive filename.
+      const fixedTarget = ["fyp_restore_test", "fyp_db_restore_drill", "fyp_db"].includes(target) ? target : null;
+      const phrase = fixedTarget === "fyp_restore_test" ? `RESTORE ${fixedTarget}` : `RESTORE ${fixedTarget} ${archive}`;
       const eligible = state.restoreEligible.some((item) => item && item.verified === true && item.archive === archive);
       if (busy || BLOCKING_RESTORE_STATES.has(state.restore?.status) || BLOCKING_RESTORE_STATES.has(state.restoreSubmission?.status)) return false;
-      if (!token || !state.paired || !eligible || state.restoreEligibility !== "ready" || state.restoreStatus !== "ready" ||
+      if (!token || !state.paired || !eligible || !fixedTarget || state.restoreEligibility !== "ready" || state.restoreStatus !== "ready" ||
           confirmTarget !== fixedTarget || confirmRestore !== phrase || ACTIVE_STATES.has(state.execution?.status)) {
         publish({ restoreMessage: "Select a Verified archive and complete both restore confirmations before continuing." });
         return false;
@@ -559,7 +560,7 @@
       }
       const submission = { restoreId, archive, target: fixedTarget, status: "submitting" };
       busy = true;
-      publish({ restoreSubmission: submission, restoreMessage: "Submitting local restore request." });
+      publish({ restoreSubmission: submission, restoreMessage: "Submitting restore request." });
       try {
         const result = await request("/restore/run", {
           method: "POST",
@@ -573,7 +574,7 @@
           throw error;
         }
         if (state.restoreSubmission?.status === "submitting") {
-          publish({ restoreSubmission: result, restoreMessage: "Local restore accepted. Keep the Agent online." });
+          publish({ restoreSubmission: result, restoreMessage: "Restore accepted. Keep the Agent online." });
         }
         return true;
       } catch (error) {

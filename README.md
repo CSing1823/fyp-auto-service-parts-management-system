@@ -330,7 +330,15 @@ Before you start, the `FYPMongoValidationV2` Windows service must be running. Th
    RESTORE fyp_db fyp_db_backup_YYYY-MM-DD_HHmmss.archive.gz
    ```
 
-   Only the `fyp_db` collections contained in the archive are dropped and replaced. Other collections are not touched, and neither are other databases, including `fyp_recovery_control`. Counts are verified after the restore. If something goes wrong, restore the pre-restore backup the same way. Its filename is printed during the run.
+   The archive's business data and account collections (`staffUsers`, `privilegedStaffAccounts`) are dropped and replaced in `fyp_db`. A production restore **skips** these transient sign-in and session collections, so it does not log out every user, including the privileged session running the restore:
+
+   `staffSessions`, `privilegedAccessSessions`, `privilegedAccessOperationTickets`, `passwordResetOtps`, `privilegedAccessChallenges`, `privilegedPasswordResetChallenges`, `localBackupPairingTickets`
+
+   The list is the `PRODUCTION_SKIPPED_COLLECTIONS` constant in `scripts/restore-atlas.js`. Before the restore, the script prints which collections it will replace and which it will skip. Collections outside the archive are not touched, and neither are other databases, including `fyp_recovery_control`. Counts for the replaced collections are verified after the restore. mongorestore gets the connection URI without its `/fyp_db` path, because a database in the URI makes it ignore the per-collection filter. If it reports more documents than planned, the run fails. If something goes wrong, restore the pre-restore backup the same way. Its filename is printed during the run.
+
+   A drill restores every collection, sessions included, because it writes to a separate database.
+
+You can also run all three destinations from the **Restore Operations** section of the Backup & Recovery page: Local Test Database, Atlas Drill and Production. The Local Backup Agent must be paired. The page asks for the same confirmation phrases. For Production, its confirmation dialog lists the collections it will replace and skip. While a restore runs, the page shows its stage, and the result dialog shows the count table with PASSED or FAILED.
 
 Every run is logged to `backups/atlas-restore-history.jsonl`. The log never contains URIs or passwords. Credentials reach the MongoDB Database Tools only through a temporary config file. You can delete `fyp_db_restore_drill` after a drill.
 

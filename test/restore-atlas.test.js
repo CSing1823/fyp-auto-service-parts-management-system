@@ -9,7 +9,7 @@ const zlib = require("node:zlib");
 const { BSON } = require("mongoose").mongo;
 const {
   DRILL_DATABASE, HISTORY_LOG_NAME, parseArgs, readArchiveInventory, assertNamespaceArgs,
-  buildProductionRestoreArgs, compareCounts, runRestoreAtlas
+  buildProductionRestoreArgs, compareCounts, runRestoreAtlas, PRODUCTION_SKIPPED_COLLECTIONS, productionRestorePlan, toolUri
 } = require("../scripts/restore-atlas");
 const { listValidBackups } = require("../scripts/backup-database");
 
@@ -59,10 +59,10 @@ function writeVerifiedBackup(dir, filename, { collections = COLLECTIONS, manifes
   return archivePath;
 }
 
-function harness(t, { counts = { ...COLLECTIONS }, extraCounts = {}, backupFails = false, answer, drillCounts } = {}) {
+function harness(t, { counts = { ...COLLECTIONS }, extraCounts = {}, backupFails = false, answer, drillCounts, restored = 5 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "restore-atlas-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const calls = { tools: [], dropped: [], inspected: [], prompts: [], backups: 0, configs: 0, removedConfigs: 0 };
+  const calls = { tools: [], dropped: [], inspected: [], prompts: [], backups: 0, configs: 0, removedConfigs: 0, configUris: [] };
   const logs = [];
   const deps = {
     backupDir: dir,
@@ -70,9 +70,9 @@ function harness(t, { counts = { ...COLLECTIONS }, extraCounts = {}, backupFails
     loadEnvironment: () => {},
     runTool: async (executable, args) => {
       calls.tools.push({ executable, args });
-      return "2026-12-11T00:00:00.000+0800\t5 document(s) restored successfully. 0 document(s) failed to restore.";
+      return `2026-12-11T00:00:00.000+0800\t${restored} document(s) restored successfully. 0 document(s) failed to restore.`;
     },
-    makeConfig: () => { calls.configs += 1; return { directory: path.join(dir, ".cfg"), configPath: path.join(dir, ".cfg", "mongotools.yml") }; },
+    makeConfig: (uri) => { calls.configs += 1; calls.configUris.push(uri); return { directory: path.join(dir, ".cfg"), configPath: path.join(dir, ".cfg", "mongotools.yml") }; },
     removeConfig: () => { calls.removedConfigs += 1; },
     connectAtlas: async (uri) => {
       assert.equal(uri, FAKE_URI);
@@ -103,7 +103,10 @@ function mongorestoreCalls(calls) {
 }
 
 test("parseArgs accepts only a bare backup filename", () => {
-  assert.deepEqual(parseArgs([ARCHIVE, "--drill"]), { drill: true, filename: ARCHIVE });
+  assert.deepEqual(parseArgs([ARCHIVE, "--drill"]), { drill: true, filename: ARCHIVE, confirm: undefined, progressJson: false });
+  assert.deepEqual(parseArgs([ARCHIVE, "--confirm", `RESTORE fyp_db ${ARCHIVE}`, "--progress-json"]),
+    { drill: false, filename: ARCHIVE, confirm: `RESTORE fyp_db ${ARCHIVE}`, progressJson: true });
+  assert.throws(() => parseArgs([ARCHIVE, "--confirm"]), /Missing value/);
   assert.throws(() => parseArgs([`..\\${ARCHIVE}`]), /no path/);
   assert.throws(() => parseArgs([`D:/FYP/backups/${ARCHIVE}`]), /no path/);
   assert.throws(() => parseArgs(["other.archive.gz"]), /no path/);
@@ -221,14 +224,137 @@ test("production restores only the archive's fyp_db collections and touches no o
   assert.equal(restores.length, 1);
   const nsArgs = restores[0].args.filter((arg) => arg.startsWith("--ns"));
   assert.deepEqual(nsArgs.sort(), [
-    "--nsInclude=fyp_db.Customers", "--nsInclude=fyp_db.Vehicles&Services", "--nsInclude=fyp_db.staffSessions"
-  ].sort());
+    "--nsInclude=fyp_db.Customers", "--nsInclude=fyp_db.Vehicles&Services"
+  ].sort(), "staffSessions is a transient session collection and is skipped in production");
   assert.ok(restores[0].args.includes("--drop"));
+  assert.match(h.logs.join("\n"), /replaces 2 collections: Customers, Vehicles&Services/);
+  assert.match(h.logs.join("\n"), /Skipped and left unchanged \(transient auth\/session data\): staffSessions/);
+  assert.match(h.logs.join("\n"), /Skipped \(not restored, left unchanged\): staffSessions/);
   assert.ok(!restores[0].args.join(" ").includes("fyp_recovery_control"));
   assert.deepEqual(h.calls.dropped, [], "no database is dropped in production mode");
   assert.deepEqual(h.calls.inspected, ["fyp_db"]);
   assert.match(h.logs.join("\n"), /Collections not in the archive: newerCollection/);
   assert.ok(!h.history().includes("SuperSecretPassw0rd"));
+});
+
+test("non-interactive --confirm skips the prompt only when it is the exact phrase", async (t) => {
+  for (const [args, ok] of [
+    [[ARCHIVE, "--confirm", `RESTORE fyp_db ${ARCHIVE}`], true],
+    [[ARCHIVE, "--drill", "--confirm", `RESTORE fyp_db_restore_drill ${ARCHIVE}`], true],
+    [[ARCHIVE, "--confirm", `RESTORE fyp_db_restore_drill ${ARCHIVE}`], false],
+    [[ARCHIVE, "--drill", "--confirm", `RESTORE fyp_db ${ARCHIVE}`], false],
+    [[ARCHIVE, "--confirm", "RESTORE fyp_db"], false]
+  ]) {
+    const h = harness(t, { answer: "should never be asked" });
+    writeVerifiedBackup(h.dir, ARCHIVE);
+    if (ok) {
+      assert.equal((await runRestoreAtlas(args, h.deps)).ok, true);
+      assert.equal(mongorestoreCalls(h.calls).length, 1);
+    } else {
+      await assert.rejects(runRestoreAtlas(args, h.deps), /Confirmation phrase did not match/);
+      assert.equal(h.calls.tools.length, 0, "a wrong phrase stops before any tool runs");
+      assert.equal(h.calls.backups, 0, "a wrong phrase stops before the pre-restore backup");
+    }
+    assert.equal(h.calls.prompts.length, 0, "--confirm never opens the interactive prompt");
+  }
+});
+
+test("--progress-json reports stages and the count result; held lock goes to the pre-restore backup", async (t) => {
+  const h = harness(t);
+  const events = [];
+  const backupOptions = [];
+  const lockId = "0f0e0d0c-0b0a-4908-8706-050403020100";
+  h.deps.writeProgress = (event) => events.push(event);
+  h.deps.environment.FYP_RESTORE_HELD_LOCK_ID = lockId;
+  const realBackup = h.deps.performBackup;
+  h.deps.performBackup = async (options) => { backupOptions.push(options); return realBackup(options); };
+  writeVerifiedBackup(h.dir, ARCHIVE);
+  await runRestoreAtlas([ARCHIVE, "--confirm", `RESTORE fyp_db ${ARCHIVE}`, "--progress-json"], h.deps);
+  assert.deepEqual(events.filter((e) => e.stage).map((e) => e.stage), ["verifying archive", "pre-restore backup", "restoring", "verifying"]);
+  assert.equal(events.find((e) => e.preRestoreBackup).preRestoreBackup, "fyp_db_backup_2026-12-11_090000.archive.gz");
+  const verification = events.find((e) => e.verification).verification;
+  assert.equal(verification.ok, true);
+  assert.equal(verification.rows.length, 2, "skipped staffSessions is not part of the production comparison");
+  assert.deepEqual(verification.skipped, ["staffSessions"]);
+  assert.equal(backupOptions[0].heldLock, lockId);
+  assert.ok(!JSON.stringify(events).includes("SuperSecretPassw0rd"));
+
+  const quiet = harness(t, { answer: `RESTORE fyp_db ${ARCHIVE}` });
+  const none = [];
+  quiet.deps.writeProgress = (event) => none.push(event);
+  writeVerifiedBackup(quiet.dir, ARCHIVE);
+  await runRestoreAtlas([ARCHIVE, "--drill"], quiet.deps);
+  assert.equal(none.length, 0, "no progress lines without --progress-json");
+});
+
+test("pre-restore backup failure is reported as the failed stage", async (t) => {
+  const h = harness(t, { backupFails: true });
+  const events = [];
+  h.deps.writeProgress = (event) => events.push(event);
+  writeVerifiedBackup(h.dir, ARCHIVE);
+  await assert.rejects(runRestoreAtlas([ARCHIVE, "--confirm", `RESTORE fyp_db ${ARCHIVE}`, "--progress-json"], h.deps));
+  assert.equal(events.at(-1).failedStage, "pre-restore backup");
+});
+
+test("production skips exactly the transient auth/session collections and keeps account collections", () => {
+  assert.deepEqual([...PRODUCTION_SKIPPED_COLLECTIONS].sort(), [
+    "localBackupPairingTickets", "passwordResetOtps", "privilegedAccessChallenges", "privilegedAccessOperationTickets",
+    "privilegedAccessSessions", "privilegedPasswordResetChallenges", "staffSessions"
+  ]);
+  const archive = ["Customers", "InventoryUsage", "Vehicles&Services", "customerEnquiries", "staffUsers", "privilegedStaffAccounts",
+    ...PRODUCTION_SKIPPED_COLLECTIONS].map((name) => ({ name, count: 1, ttl: false }));
+  const plan = productionRestorePlan(archive);
+  assert.deepEqual(plan.replace.map((e) => e.name), ["Customers", "InventoryUsage", "Vehicles&Services", "customerEnquiries", "staffUsers", "privilegedStaffAccounts"]);
+  assert.deepEqual(plan.skip.map((e) => e.name), [...PRODUCTION_SKIPPED_COLLECTIONS]);
+  assert.throws(() => buildProductionRestoreArgs("c", "a", [{ name: "privilegedAccessSessions" }]), /must not be restored into production/);
+});
+
+test("production never restores or counts skipped collections; drill still restores everything", async (t) => {
+  const sessions = { staffSessions: 0, privilegedAccessSessions: 2, passwordResetOtps: 5, staffUsers: 1 };
+  // Live counts for skipped collections differ from the archive (e.g. the operator's own session) and must not fail verification.
+  const prod = harness(t, { answer: `RESTORE fyp_db ${ARCHIVE}`, restored: 4, counts: { Customers: 3, staffUsers: 1, staffSessions: 9, privilegedAccessSessions: 1, passwordResetOtps: 0 } });
+  writeVerifiedBackup(prod.dir, ARCHIVE, { collections: { Customers: 3, ...sessions } });
+  const result = await runRestoreAtlas([ARCHIVE], prod.deps);
+  assert.equal(result.ok, true);
+  const nsArgs = mongorestoreCalls(prod.calls)[0].args.filter((arg) => arg.startsWith("--nsInclude="));
+  assert.deepEqual(nsArgs.sort(), ["--nsInclude=fyp_db.Customers", "--nsInclude=fyp_db.staffUsers"]);
+  assert.deepEqual(result.comparison.rows.map((r) => r.collection).sort(), ["Customers", "staffUsers"]);
+  assert.deepEqual(result.comparison.extra, [], "skipped collections are not reported as extra");
+  assert.deepEqual(result.comparison.skipped.sort(), ["passwordResetOtps", "privilegedAccessSessions", "staffSessions"]);
+
+  const drill = harness(t, { drillCounts: { Customers: 3, ...sessions } });
+  writeVerifiedBackup(drill.dir, ARCHIVE, { collections: { Customers: 3, ...sessions } });
+  const drilled = await runRestoreAtlas([ARCHIVE, "--drill"], drill.deps);
+  assert.ok(mongorestoreCalls(drill.calls)[0].args.includes("--nsInclude=fyp_db.*"));
+  assert.equal(drilled.comparison.rows.length, 5, "drill verifies every collection, sessions included");
+  assert.deepEqual(drilled.comparison.skipped, []);
+});
+
+test("mongorestore gets a URI without the /fyp_db path, because that path makes it ignore --nsInclude", async (t) => {
+  // Regression: the Atlas URI ends in /fyp_db, mongorestore then restored all 13 collections (85 docs instead of 55)
+  // and dropped privilegedAccessSessions, logging the operator out mid-restore.
+  assert.equal(toolUri("mongodb+srv://u:p@cluster0.example.mongodb.net/fyp_db?retryWrites=true&w=majority"),
+    "mongodb+srv://u:p@cluster0.example.mongodb.net/?retryWrites=true&w=majority");
+  assert.equal(toolUri("mongodb+srv://u:p@cluster0.example.mongodb.net/fyp_db"), "mongodb+srv://u:p@cluster0.example.mongodb.net/");
+  assert.equal(toolUri("mongodb://u:p@h1:27017,h2:27017/fyp_db?replicaSet=rs0"), "mongodb://u:p@h1:27017,h2:27017/?replicaSet=rs0&authSource=fyp_db",
+    "non-SRV keeps the old default auth database");
+  assert.equal(toolUri("mongodb://u:p@h1/fyp_db?authSource=admin"), "mongodb://u:p@h1/?authSource=admin");
+  assert.equal(toolUri("mongodb://127.0.0.1:27019/?directConnection=true"), "mongodb://127.0.0.1:27019/?directConnection=true");
+
+  const prod = harness(t, { answer: `RESTORE fyp_db ${ARCHIVE}` });
+  writeVerifiedBackup(prod.dir, ARCHIVE);
+  assert.equal((await runRestoreAtlas([ARCHIVE], prod.deps)).ok, true);
+  const restoreConfigUri = prod.calls.configUris.at(-1);
+  assert.ok(!/\/fyp_db(\?|$)/.test(restoreConfigUri), "the mongorestore config URI must not name a database");
+  assert.equal(restoreConfigUri, toolUri(FAKE_URI));
+});
+
+test("production fails when mongorestore restores more documents than planned (skip list not applied)", async (t) => {
+  const prod = harness(t, { answer: `RESTORE fyp_db ${ARCHIVE}`, restored: 85 });
+  writeVerifiedBackup(prod.dir, ARCHIVE);
+  await assert.rejects(runRestoreAtlas([ARCHIVE], prod.deps), /restored 85 documents but only 5 were planned/);
+  assert.match(prod.history(), /"outcome":"failed"/);
+  assert.equal(prod.calls.inspected.length, 0, "a run that touched unplanned collections is not reported as verified");
 });
 
 test("assertNamespaceArgs rejects any namespace outside the allowed database", () => {

@@ -621,6 +621,26 @@ test("uncertain existing lock rejects invocation without changing the lock or ru
   assert.equal(readExecutionRecords(directory).at(-1).outcome, "rejected");
 });
 
+test("pre-restore backup runs under the Agent's held restore lock only when it owns that lock", async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "fyp-execution-held-lock-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const lockPath = path.join(directory, "backup-execution.lock");
+  const restoreId = "0f0e0d0c-0b0a-4908-8706-050403020100";
+  const lockContents = `${JSON.stringify({ runId: restoreId, pid: 1234, acquiredAtUtc: "2026-12-02T00:00:00.000Z", operation: "restore", archive: "a", target: "fyp_db" })}\n`;
+  fs.writeFileSync(lockPath, lockContents, { flag: "wx" });
+
+  const wrong = makeMockedBackupOptions(directory);
+  wrong.options.heldLock = "11111111-2222-4333-8444-555555555555";
+  await assert.rejects(performBackup(wrong.options), /not held by this restore/);
+  assert.equal(wrong.calls.some((call) => call.type === "tool"), false);
+
+  const held = makeMockedBackupOptions(directory);
+  held.options.heldLock = restoreId;
+  await performBackup(held.options);
+  assert.equal(readExecutionRecords(directory).at(-1).outcome, "succeeded");
+  assert.equal(fs.readFileSync(lockPath, "utf8"), lockContents, "the Agent's lock is left in place, unchanged");
+});
+
 test("atomic lock rejects concurrent owners and release is restricted to its run id and PID", (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "fyp-execution-lock-ownership-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));

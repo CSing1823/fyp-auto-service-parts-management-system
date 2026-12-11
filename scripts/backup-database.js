@@ -228,6 +228,16 @@ function releaseExecutionLock(lockPath, runId) {
   fs.unlinkSync(lockPath);
 }
 
+function verifyHeldRestoreLock(lockPath, heldLockId) {
+  let current;
+  try { current = JSON.parse(fs.readFileSync(lockPath, "utf8")); }
+  catch { throw new Error("The restore operation lock could not be verified for the pre-restore backup."); }
+  if (!current || current.operation !== "restore" || typeof heldLockId !== "string" || current.runId !== heldLockId) {
+    throw new Error("The shared operation lock is not held by this restore; the pre-restore backup was not started.");
+  }
+  return current;
+}
+
 function sanitizeDiagnostic(message, uris = []) {
   let safe = redactToolText(message);
   for (const uri of uris) {
@@ -465,8 +475,11 @@ async function performBackup(options = {}) {
     appendExecutionRecord(logPath, { ...state, event, eventTimestampUtc: new Date().toISOString() });
   };
   let lock;
+  // heldLock: the Local Backup Agent already holds the shared lock for a restore and runs the
+  // pre-restore backup under it. Verify ownership instead of acquiring, and never release it here.
+  const heldLock = options.heldLock;
   try {
-    lock = acquireExecutionLock(lockPath, runId);
+    lock = heldLock ? verifyHeldRestoreLock(lockPath, heldLock) : acquireExecutionLock(lockPath, runId);
   } catch (error) {
     const diagnostic = sanitizeDiagnostic(error.message, [uri, restoreUri]);
     try {
@@ -508,7 +521,7 @@ async function performBackup(options = {}) {
     if (!failure) failure = new Error(diagnostic);
   }
 
-  if (terminalRecordWritten) {
+  if (terminalRecordWritten && !heldLock) {
     try {
       releaseExecutionLock(lockPath, runId);
     } catch (error) {

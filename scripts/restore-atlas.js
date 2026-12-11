@@ -25,17 +25,44 @@ const DRILL_DATABASE = "fyp_db_restore_drill";
 const HISTORY_LOG_NAME = "atlas-restore-history.jsonl";
 const LOCK_NAME = "atlas-restore.lock";
 const EXECUTION_LOG_NAME = "backup-execution.jsonl";
+// PRODUCTION restores skip these transient auth/session collections, so a restore does not
+// log out every user (including the privileged session running it). Business data and the
+// account collections (staffUsers, privilegedStaffAccounts) are still restored.
+// Drill restores keep everything because they write to a separate database.
+const PRODUCTION_SKIPPED_COLLECTIONS = Object.freeze([
+  "staffSessions",
+  "privilegedAccessSessions",
+  "privilegedAccessOperationTickets",
+  "passwordResetOtps",
+  "privilegedAccessChallenges",
+  "privilegedPasswordResetChallenges",
+  "localBackupPairingTickets"
+]);
 const ARCHIVE_MAGIC = 0x8199e26d;
 const MAX_ARCHIVE_EXPANDED_BYTES = 512 * 1024 * 1024;
 
+const PROGRESS_PREFIX = "@@restore-atlas ";
+const HELD_LOCK_ENV = "FYP_RESTORE_HELD_LOCK_ID";
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function usage() {
-  return "Usage: npm run restore-atlas -- <fyp_db_backup_YYYY-MM-DD_HHMMSS.archive.gz> [--drill]";
+  return "Usage: npm run restore-atlas -- <fyp_db_backup_YYYY-MM-DD_HHMMSS.archive.gz> [--drill] [--confirm \"<phrase>\"]";
+}
+
+function confirmationPhrase(filename, drill) {
+  return `RESTORE ${drill ? DRILL_DATABASE : DATABASE_NAME} ${filename}`;
 }
 
 function parseArgs(argv) {
-  const options = { drill: false, filename: null };
-  for (const arg of argv) {
+  const options = { drill: false, filename: null, confirm: undefined, progressJson: false };
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
     if (arg === "--drill") options.drill = true;
+    else if (arg === "--progress-json") options.progressJson = true;
+    else if (arg === "--confirm") {
+      if (index + 1 >= argv.length) throw new Error(`Missing value for --confirm. ${usage()}`);
+      options.confirm = argv[++index];
+    }
     else if (arg === "--help" || arg === "-h") options.help = true;
     else if (arg.startsWith("-")) throw new Error(`Unknown option: ${arg}. ${usage()}`);
     else if (options.filename) throw new Error(`Only one archive filename may be given. ${usage()}`);
@@ -142,9 +169,31 @@ function readArchiveInventory(archivePath) {
   return list.map(({ name, count, ttl }) => ({ name, count, ttl }));
 }
 
+// Splits the archive's collections into those a production restore replaces and those it skips.
+function productionRestorePlan(inventory) {
+  const skipped = new Set(PRODUCTION_SKIPPED_COLLECTIONS);
+  return {
+    replace: inventory.filter((entry) => !skipped.has(entry.name)),
+    skip: inventory.filter((entry) => skipped.has(entry.name))
+  };
+}
+
 function escapeNamespacePart(name) {
   // mongorestore namespace patterns treat * and \ specially.
   return name.replace(/\\/g, "\\\\").replace(/\*/g, "\\*");
+}
+
+// mongorestore ignores --nsInclude when the connection URI names a database (".../fyp_db?..."),
+// so the tools get the same URI without that path. Namespaces come only from --nsInclude/--nsTo.
+// For non-SRV URIs the path was also the default auth database, so it is kept as authSource.
+function toolUri(uri) {
+  const match = /^(mongodb(?:\+srv)?:\/\/[^/?]+)(?:\/([^?]*))?(?:\?(.*))?$/.exec(String(uri || ""));
+  if (!match || !match[2]) return uri;
+  const params = match[3] ? match[3].split("&").filter(Boolean) : [];
+  if (!match[1].startsWith("mongodb+srv:") && !params.some((p) => /^authSource=/i.test(p))) {
+    params.push(`authSource=${match[2]}`);
+  }
+  return `${match[1]}/${params.length ? `?${params.join("&")}` : ""}`;
 }
 
 function buildDrillRestoreArgs(configPath, archivePath) {
@@ -156,6 +205,9 @@ function buildDrillRestoreArgs(configPath, archivePath) {
 
 function buildProductionRestoreArgs(configPath, archivePath, collections) {
   if (!collections.length) throw new Error("No collections to restore.");
+  if (collections.some((entry) => PRODUCTION_SKIPPED_COLLECTIONS.includes(entry.name))) {
+    throw new Error("Transient auth/session collections must not be restored into production.");
+  }
   return [
     "--config", configPath, "--gzip", `--archive=${archivePath}`, "--stopOnError", "--drop",
     ...collections.map((entry) => `--nsInclude=${DATABASE_NAME}.${escapeNamespacePart(entry.name)}`)
@@ -208,6 +260,7 @@ function formatComparison(targetDatabase, comparison) {
     lines.push(`  ${row.collection.padEnd(width)}  ${String(row.expected).padStart(8)}  ${String(row.actual ?? "-").padStart(6)}  ${row.status}`);
   }
   if (comparison.extra.length) lines.push(`  Collections not in the archive: ${comparison.extra.join(", ")}`);
+  if (comparison.skipped?.length) lines.push(`  Skipped (not restored, left unchanged): ${comparison.skipped.join(", ")}`);
   lines.push(`  Result: ${comparison.ok ? "PASSED" : "FAILED"}`);
   return lines.join("\n");
 }
@@ -266,7 +319,8 @@ function defaultDeps() {
     performBackup,
     listValidBackups,
     prompt: promptLine,
-    log: (message) => console.log(message)
+    log: (message) => console.log(message),
+    writeProgress: (event) => console.log(`${PROGRESS_PREFIX}${JSON.stringify(event)}`)
   };
 }
 
@@ -288,6 +342,10 @@ async function runRestoreAtlas(argv, overrides = {}) {
     runId, mode, archiveFilename: options.filename, targetDatabase, event,
     timestampUtc: new Date().toISOString(), ...details
   });
+  // Machine-readable progress for the Local Backup Agent (--progress-json); never includes secrets.
+  const progress = (event) => { if (options.progressJson) deps.writeProgress(event); };
+  const phrase = confirmationPhrase(options.filename, options.drill);
+  const heldLock = environment[HELD_LOCK_ENV];
 
   fs.mkdirSync(deps.backupDir, { recursive: true });
   acquireExecutionLock(lockPath, runId);
@@ -300,16 +358,37 @@ async function runRestoreAtlas(argv, overrides = {}) {
     if (maintenanceEnabled(environment)) {
       throw new Error("FYP_MAINTENANCE_ENABLED is on. This simple restore path requires the Phase 6.3.6 pipeline to stay disabled.");
     }
+    if (heldLock !== undefined && (typeof heldLock !== "string" || !UUID_PATTERN.test(heldLock))) {
+      throw new Error("Held operation lock identifier is invalid.");
+    }
+    // Non-interactive confirmation (used by the Local Backup Agent after it validated the same phrase).
+    if (options.confirm !== undefined) {
+      stage = "operator confirmation";
+      if (options.confirm !== phrase) {
+        record("confirmation_rejected");
+        throw new Error("Confirmation phrase did not match; nothing was restored.");
+      }
+      record("confirmation_accepted", { nonInteractive: true });
+    }
 
     stage = "verified archive check";
+    progress({ stage: "verifying archive" });
     const checked = await verifyVerifiedArchive(deps.backupDir, options.filename);
     const expected = readArchiveInventory(checked.archivePath);
-    record("archive_verified", { archiveSizeBytes: checked.fileSize, collections: expected.length });
+    const plan = options.drill ? { replace: expected, skip: [] } : productionRestorePlan(expected);
+    if (!plan.replace.length) throw new Error("The archive contains no collections that a production restore may replace.");
+    const skippedNames = plan.skip.map((entry) => entry.name);
+    record("archive_verified", { archiveSizeBytes: checked.fileSize, collections: expected.length, skippedCollections: skippedNames });
     deps.log(`Verified archive: ${options.filename} (${checked.fileSize} bytes, ${expected.length} collections, ${expected.reduce((sum, e) => sum + e.count, 0)} documents).`);
+    if (!options.drill) {
+      deps.log(`Production restore replaces ${plan.replace.length} collections: ${plan.replace.map((e) => e.name).join(", ")}.`);
+      deps.log(`Skipped (transient auth/session data, left unchanged): ${skippedNames.join(", ") || "none"}.`);
+    }
 
     let preRestoreBackup = null;
     if (!options.drill) {
       stage = "pre-restore backup";
+      progress({ stage: "pre-restore backup" });
       deps.log("Creating a fresh, verified pre-restore backup of fyp_db...");
       const before = new Set(fs.readdirSync(deps.backupDir));
       try {
@@ -317,7 +396,8 @@ async function runRestoreAtlas(argv, overrides = {}) {
           backupDir: deps.backupDir, uri, restoreUri: environment.MONGODB_RESTORE_URI,
           runTool: deps.runTool,
           retention: async () => 0, // never prune backups (including the one being restored) during a restore
-          logger: deps.log
+          logger: deps.log,
+          ...(heldLock ? { heldLock } : {})
         });
       } catch (error) {
         throw new Error(`Pre-restore backup failed; nothing was restored. ${error.message}`);
@@ -326,18 +406,21 @@ async function runRestoreAtlas(argv, overrides = {}) {
       if (fresh.length !== 1) throw new Error("Pre-restore backup did not produce exactly one new Verified archive; nothing was restored.");
       preRestoreBackup = fresh[0].filename;
       record("pre_restore_backup_verified", { preRestoreBackup });
+      progress({ preRestoreBackup });
       deps.log(`Pre-restore backup verified: ${preRestoreBackup}`);
 
-      stage = "operator confirmation";
-      const phrase = `RESTORE ${DATABASE_NAME} ${options.filename}`;
-      deps.log(`WARNING: this drops and replaces these ${expected.length} collections in ${DATABASE_NAME}: ${expected.map((e) => e.name).join(", ")}.`);
-      deps.log("Other collections and all other databases (including fyp_recovery_control) are not touched.");
-      const answer = await deps.prompt(`Type exactly "${phrase}" to continue: `);
-      if (answer !== phrase) {
-        record("confirmation_rejected");
-        throw new Error("Confirmation phrase did not match; nothing was restored.");
+      if (options.confirm === undefined) {
+        stage = "operator confirmation";
+        deps.log(`WARNING: this drops and replaces these ${plan.replace.length} collections in ${DATABASE_NAME}: ${plan.replace.map((e) => e.name).join(", ")}.`);
+        deps.log(`Skipped and left unchanged (transient auth/session data): ${skippedNames.join(", ") || "none"}.`);
+        deps.log("Other collections and all other databases (including fyp_recovery_control) are not touched.");
+        const answer = await deps.prompt(`Type exactly "${phrase}" to continue: `);
+        if (answer !== phrase) {
+          record("confirmation_rejected");
+          throw new Error("Confirmation phrase did not match; nothing was restored.");
+        }
+        record("confirmation_accepted");
       }
-      record("confirmation_accepted");
     }
 
     atlas = await deps.connectAtlas(uri);
@@ -347,10 +430,11 @@ async function runRestoreAtlas(argv, overrides = {}) {
     }
 
     stage = "mongorestore";
-    config = deps.makeConfig(uri);
+    progress({ stage: "restoring" });
+    config = deps.makeConfig(toolUri(uri));
     const args = options.drill
       ? buildDrillRestoreArgs(config.configPath, checked.archivePath)
-      : buildProductionRestoreArgs(config.configPath, checked.archivePath, expected);
+      : buildProductionRestoreArgs(config.configPath, checked.archivePath, plan.replace);
     assertNamespaceArgs(args, targetDatabase);
     record("restore_started");
     const output = await deps.runTool("mongorestore", args);
@@ -359,11 +443,21 @@ async function runRestoreAtlas(argv, overrides = {}) {
     const restoreSummary = summariseRestoreOutput(output);
     record("restore_finished", restoreSummary);
     if (restoreSummary.failed) throw new Error(`mongorestore reported ${restoreSummary.failed} failed document(s).`);
+    const plannedDocuments = plan.replace.reduce((sum, entry) => sum + entry.count, 0);
+    if (restoreSummary.restored !== null && restoreSummary.restored > plannedDocuments) {
+      throw new Error(`mongorestore restored ${restoreSummary.restored} documents but only ${plannedDocuments} were planned; collections outside the plan may have been replaced.`);
+    }
 
     stage = "count verification";
-    const comparison = compareCounts(expected, await atlas.collectionCounts(targetDatabase), { exactCollectionSet: options.drill });
+    progress({ stage: "verifying" });
+    // Skipped collections were not restored, so they are left out of the comparison.
+    const actual = await atlas.collectionCounts(targetDatabase);
+    for (const name of skippedNames) actual.delete(name);
+    const comparison = compareCounts(plan.replace, actual, { exactCollectionSet: options.drill });
+    comparison.skipped = skippedNames;
     deps.log(formatComparison(targetDatabase, comparison));
-    record(comparison.ok ? "verified" : "verification_failed", { rows: comparison.rows, extraCollections: comparison.extra });
+    record(comparison.ok ? "verified" : "verification_failed", { rows: comparison.rows, extraCollections: comparison.extra, skippedCollections: skippedNames });
+    progress({ verification: { ok: comparison.ok, rows: comparison.rows, extra: comparison.extra, skipped: skippedNames } });
     if (!comparison.ok) throw new Error(`Count verification failed for ${targetDatabase}.`);
 
     record("completed", { outcome: "succeeded", preRestoreBackup });
@@ -372,6 +466,7 @@ async function runRestoreAtlas(argv, overrides = {}) {
   } catch (error) {
     const message = sanitize(error.message);
     try { record("failed", { outcome: "failed", stage, failureDetails: message }); } catch { /* still report below */ }
+    progress({ failedStage: stage });
     throw new Error(`Restore stopped at '${stage}': ${message}`);
   } finally {
     if (config) { try { deps.removeConfig(config.directory); } catch { /* best effort */ } }
@@ -388,7 +483,9 @@ if (require.main === module) {
 }
 
 module.exports = {
-  DRILL_DATABASE, HISTORY_LOG_NAME, parseArgs, verifyVerifiedArchive, readArchiveInventory,
-  buildDrillRestoreArgs, buildProductionRestoreArgs, assertNamespaceArgs, compareCounts,
+  DRILL_DATABASE, HISTORY_LOG_NAME, PROGRESS_PREFIX, HELD_LOCK_ENV, PRODUCTION_SKIPPED_COLLECTIONS,
+  productionRestorePlan, confirmationPhrase,
+  parseArgs, verifyVerifiedArchive, readArchiveInventory,
+  buildDrillRestoreArgs, buildProductionRestoreArgs, assertNamespaceArgs, compareCounts, toolUri,
   summariseRestoreOutput, runRestoreAtlas
 };
