@@ -308,6 +308,32 @@ node .\scripts\restore-database.js `
 
 The command requires both confirmations to match the target exactly and requires `MONGODB_RESTORE_URI` to be `mongodb://127.0.0.1:27019/?directConnection=true`; it refuses identical URIs or any host overlap with `MONGODB_URI`. Preflight verifies gzip integrity and the matching manifest offline. The real restore remaps only `fyp_db.*` namespaces to the disposable database and uses `--drop`; this replaces target collections that appear in the archive. Inspect and preserve any target data first. The tool does not automatically drop unrelated target collections. Never supply `fyp_db` or a production database as the target, and never use production data restoration as a test. After a successful restore into a disposable environment, verify collection counts, representative records, indexes, and application behavior before relying on the result.
 
+### Restore from Backup (Atlas)
+
+Use `scripts/restore-atlas.js` to recover `fyp_db` in Atlas from a **Verified** local backup in `D:\FYP\backups\`. Give only the archive filename. The script refuses an archive unless its manifest is completed, it passes the gzip check and it has a successful entry in `backup-execution.jsonl`.
+
+Before you start, the `FYPMongoValidationV2` Windows service must be running. The automatic pre-restore backup validates through it.
+
+1. **Drill (safe, run first).** This restores the archive into the separate Atlas database `fyp_db_restore_drill`. It then compares each collection and document count with the archive.
+
+   ```powershell
+   npm.cmd run restore-atlas -- fyp_db_backup_YYYY-MM-DD_HHmmss.archive.gz --drill
+   ```
+
+2. **Production restore.** First, the script takes a fresh pre-restore backup of `fyp_db` and stops if that backup does not verify. It then asks you to type the confirmation phrase exactly:
+
+   ```powershell
+   npm.cmd run restore-atlas -- fyp_db_backup_YYYY-MM-DD_HHmmss.archive.gz
+   ```
+
+   ```text
+   RESTORE fyp_db fyp_db_backup_YYYY-MM-DD_HHmmss.archive.gz
+   ```
+
+   Only the `fyp_db` collections contained in the archive are dropped and replaced. Other collections are not touched, and neither are other databases, including `fyp_recovery_control`. Counts are verified after the restore. If something goes wrong, restore the pre-restore backup the same way. Its filename is printed during the run.
+
+Every run is logged to `backups/atlas-restore-history.jsonl`. The log never contains URIs or passwords. Credentials reach the MongoDB Database Tools only through a temporary config file. You can delete `fyp_db_restore_drill` after a drill.
+
 ### Tests and Limitations
 
 Run the automated tests with `npm.cmd test` from PowerShell (or `npm test` from Command Prompt). They cover Malaysia timestamp/filename generation, manifest checks, retention selection, restore target safeguards, gzip-valid invalid MongoDB archive rejection, missing/failing validator behavior, cleanup success/failure, retention gating, separate restore URI and temporary database safeguards, and preservation of existing backups on simulated failures. These tests use temporary local files and mocked command runners/cleanup helpers; they do **not** connect to Atlas or prove end-to-end backup/restore behavior. MongoDB Database Tools must be installed before using the operational scripts. The workspace's Atlas M0 support, credentials/permissions, scheduled execution, and an isolated restore have not been verified by these tests. Full isolated restore validation is an operational test, unlike a dry-run parse check. The archive is not encrypted by this tool; protect it with Windows disk encryption and access controls, and consider encrypted off-device storage for disaster recovery.
