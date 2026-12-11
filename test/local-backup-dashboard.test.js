@@ -447,6 +447,40 @@ test("restore eligibility and status use paired protected endpoints and retain v
   }
 });
 
+test("a slow restore refresh is not discarded by the next poll (no stuck Starting)", async (t) => {
+  // Regression: each request waits for a ticket round trip (~3.5 s on production) while the page polls every 3 s.
+  let statusCalls = 0;
+  let releaseStatus;
+  const controller = createController({
+    baseUrl: "http://agent.test", getAdminTicket: async () => "synthetic-ticket", wait: async () => {}, maxPairPolls: 1,
+    fetchImpl: async (url) => {
+      if (url.endsWith("/health")) return response(200, { status: "online" });
+      if (url.endsWith("/pairing/request")) return response(202, { requestId: "p", challenge: "c", status: "pending" });
+      if (url.endsWith("/pairing/request/p")) return response(200, { status: "approved", token: "synthetic-session-token", expiresAt: "2030-01-01T00:00:00Z" });
+      if (url.endsWith("/backup/status")) return response(200, { execution: { status: "idle" } });
+      if (url.includes("/backup/history")) return response(200, { items: [] });
+      if (url.endsWith("/restore/eligible")) return response(200, { items: [{ archive: "a.archive.gz", verified: true }] });
+      if (url.endsWith("/restore/status")) {
+        statusCalls += 1;
+        await new Promise((resolve) => { releaseStatus = resolve; });
+        return response(200, { restore: { restoreId: "r1", status: "completed" }, history: [] });
+      }
+      throw new Error(`Unexpected request ${url}`);
+    }
+  });
+  t.after(() => controller.dispose());
+  await controller.pair();
+  const first = controller.refreshRestoreData();
+  const overlapping = controller.refreshRestoreData();
+  assert.equal(overlapping, first, "a poll during a running refresh reuses it");
+  await new Promise(setImmediate);
+  releaseStatus();
+  assert.equal(await overlapping, true);
+  assert.equal(statusCalls, 1);
+  assert.equal(controller.snapshot().restoreStatus, "ready");
+  assert.equal(controller.snapshot().restore.status, "completed");
+});
+
 test("every protected Agent request receives a fresh privileged operation ticket bound to method and exact path", async (t) => {
   const agentCalls = [];
   const ticketCalls = [];

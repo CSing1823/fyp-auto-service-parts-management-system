@@ -72,6 +72,7 @@
     let busy = false;
     let disposed = false;
     let restoreRefresh = 0;
+    let restoreRefreshInFlight = null;
     let autoEnabled = false;
     let autoTimer = null;
     let retryIndex = 0;
@@ -502,8 +503,16 @@
       }
     }
 
-    async function refreshRestoreData() {
-      if (!token || !state.paired) return false;
+    // One refresh at a time: each request needs a ticket round trip to the backend (often > 3 s), so a
+    // new poll superseding the running one would discard every result and leave the page on "Starting".
+    function refreshRestoreData() {
+      if (!token || !state.paired) return Promise.resolve(false);
+      if (restoreRefreshInFlight) return restoreRefreshInFlight;
+      restoreRefreshInFlight = loadRestoreData().finally(() => { restoreRefreshInFlight = null; });
+      return restoreRefreshInFlight;
+    }
+
+    async function loadRestoreData() {
       const requestedToken = token;
       const refresh = ++restoreRefresh;
       const current = () => token === requestedToken && state.paired && refresh === restoreRefresh;

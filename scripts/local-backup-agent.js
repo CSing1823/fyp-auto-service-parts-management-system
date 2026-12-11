@@ -36,6 +36,9 @@ const ATLAS_PROGRESS_PREFIX = "@@restore-atlas ";
 const ATLAS_STAGES = new Set(["verifying archive", "pre-restore backup", "restoring", "verifying"]);
 const PAIRING_TICKET_CONSUME_PATH = "/api/local-backup/pairing-ticket/consume";
 const OPERATION_TICKET_CONSUME_PATH = "/api/privileged-access/operation-ticket/consume";
+// Generous: a cold Vercel start connects to Atlas and checks indexes before answering; a timeout
+// would turn into a 401 and force the page through a full reconnect with backoff.
+const TICKET_VERIFY_TIMEOUT_MS = 15000;
 const MAX_REQUEST_BYTES = 1024;
 const MAX_LOG_BYTES = 2 * 1024 * 1024;
 const MAX_ELIGIBILITY_LOG_BYTES = 128 * 1024 * 1024;
@@ -469,7 +472,7 @@ async function verifyDashboardPairingTicket({ ticket, origin }, fetchImpl = fetc
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ticket, origin }),
-      signal: timeoutSignal(5000)
+      signal: timeoutSignal(TICKET_VERIFY_TIMEOUT_MS)
     });
     if (!response.ok) return false;
     const result = await response.json();
@@ -487,7 +490,7 @@ async function verifyDashboardOperationTicket({ ticket, method, path: requestPat
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ticket, method, path: requestPath, origin }),
-      signal: timeoutSignal(5000)
+      signal: timeoutSignal(TICKET_VERIFY_TIMEOUT_MS)
     });
     if (!response.ok) return false;
     const result = await response.json();

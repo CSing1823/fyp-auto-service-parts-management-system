@@ -415,7 +415,7 @@ test("Local Agent consumes the Admin ticket over HTTPS without exposing it in er
   assert.equal(allowed, true);
   assert.equal(captured.url, `${DASHBOARD_ORIGIN}/api/local-backup/pairing-ticket/consume`);
   assert.deepEqual(JSON.parse(captured.options.body), { ticket: ADMIN_TICKET, origin: DASHBOARD_ORIGIN });
-  assert.equal(timeoutMs, 5000);
+  assert.equal(timeoutMs, 15000);
   assert.equal(captured.options.signal.aborted, false);
   const nonSuccess = await verifyDashboardPairingTicket({ ticket: ADMIN_TICKET, origin: DASHBOARD_ORIGIN }, async () => ({ ok: false, status: 401 }));
   assert.equal(nonSuccess, false);
@@ -545,7 +545,7 @@ test("Local Agent redeems short-lived privileged operation tickets with exact me
   assert.deepEqual(JSON.parse(captured.options.body), {
     ticket: OPERATION_TICKET, method: "GET", path: "/backup/history?limit=20", origin: DASHBOARD_ORIGIN
   });
-  assert.equal(timeoutMs, 5000);
+  assert.equal(timeoutMs, 15000);
   assert.equal(await verifyDashboardOperationTicket({ ticket: OPERATION_TICKET, method: "GET", path: "/backup/status", origin: DASHBOARD_ORIGIN }, async () => ({ ok: false })), false);
   assert.equal(await verifyDashboardOperationTicket({ ticket: OPERATION_TICKET, method: "GET", path: "/backup/status", origin: DASHBOARD_ORIGIN }, async () => { throw new Error("network error"); }), false);
 });
