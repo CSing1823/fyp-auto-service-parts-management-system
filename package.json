@@ -10,6 +10,7 @@
     "start": "node scripts/dev-start.js",
     "backup": "node scripts/backup-database.js",
     "restore": "node scripts/restore-database.js",
+    "restore-atlas": "node scripts/restore-atlas.js",
     "bootstrap-privileged-account": "node scripts/bootstrap-privileged-account.js",
     "test": "node --test"
   },

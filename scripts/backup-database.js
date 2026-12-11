@@ -807,5 +807,6 @@ module.exports = {
   listValidBackups, applyRetention, redactToolText, cleanupValidationDatabase,
   verifyValidationDatabaseAbsent,
   queryValidationService, pingLocalValidationMongo, checkValidationReadiness,
-  performBackup, runConfiguredBackup, run, appendExecutionRecord, acquireExecutionLock, releaseExecutionLock
+  performBackup, runConfiguredBackup, run, appendExecutionRecord, acquireExecutionLock, releaseExecutionLock,
+  makeSecureConfig, sanitizeDiagnostic, loadMongoUriFromEnvFile
 };
