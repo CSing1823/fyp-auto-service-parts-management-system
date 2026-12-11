@@ -258,7 +258,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\backup-task.ps1 -Status
 powershell -ExecutionPolicy Bypass -File .\scripts\backup-task.ps1 -Remove
 ```
 
-The task runs as the current user with an interactive logon token, so it does not store a Windows password. It waits for network availability, retries up to three times at 15-minute intervals, and is configured to run a missed task when possible. Because it uses an interactive token, Windows may require that user to be logged in; verify task status and the backup folder after scheduled runs. Atlas access and the running `FYPMongoValidationV2` service with a ready local endpoint on port 27019 must both be available for a backup to become verified; otherwise it fails safely and retention is skipped.
+The task runs `scripts\run-daily-backup.cmd`, which puts the pinned Node.js (`D:\Tools\NodeJS\node-v22.23.5-win-x64`) and `D:\Tools\MongoDB\DatabaseTools` on PATH, because Task Scheduler does not get the terminal's PATH. Edit those two paths in the launcher if the tools move. The task runs as the current user with an interactive logon token, so it does not store a Windows password. It waits for network availability, retries up to three times at 15-minute intervals, and is configured to run a missed task when possible. Because it uses an interactive token, Windows may require that user to be logged in; verify task status and the backup folder after scheduled runs. Atlas access and the running `FYPMongoValidationV2` service with a ready local endpoint on port 27019 must both be available for a backup to become verified; otherwise it fails safely and retention is skipped.
 
 ### Local Backup Agent and Dashboard Pairing (Stage 2)
 

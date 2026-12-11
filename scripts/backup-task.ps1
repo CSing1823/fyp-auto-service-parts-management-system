@@ -40,8 +40,10 @@ $zone = Get-TimeZone
 if ($zone.BaseUtcOffset -ne [TimeSpan]::FromHours(8)) {
   throw "Windows timezone must be UTC+08:00 (Malaysia Time) before registering this daily 02:00 task. Current timezone: $($zone.Id). No system setting was changed."
 }
-$node = (Get-Command node.exe -ErrorAction Stop).Source
-$action = New-ScheduledTaskAction -Execute $node -Argument 'scripts/backup-database.js' -WorkingDirectory $ProjectRoot
+# The launcher sets PATH for node and mongodump, which the Task Scheduler environment does not have.
+$launcher = Join-Path $PSScriptRoot 'run-daily-backup.cmd'
+if (-not (Test-Path $launcher)) { throw "Launcher not found: $launcher" }
+$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument "/d /c `"$launcher`"" -WorkingDirectory $ProjectRoot
 $trigger = New-ScheduledTaskTrigger -Daily -At '2:00AM'
 $settings = New-ScheduledTaskSettingsSet `
   -StartWhenAvailable `
