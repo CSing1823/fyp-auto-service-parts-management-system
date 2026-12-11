@@ -7,8 +7,12 @@
     "hash-password": "node scripts/hash-password.js",
     "seed-staff": "node scripts/seed-staff-user.js",
     "migrate": "node server.js --run-migrations",
-    "start": "nodemon server.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node scripts/dev-start.js",
+    "backup": "node scripts/backup-database.js",
+    "restore": "node scripts/restore-database.js",
+    "restore-atlas": "node scripts/restore-atlas.js",
+    "bootstrap-privileged-account": "node scripts/bootstrap-privileged-account.js",
+    "test": "node --test"
   },
   "keywords": [],
   "author": "",

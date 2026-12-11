@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Backup &amp; Recovery - Chai Huah Auto Parts &amp; Service</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="css/theme.css">
+  <link rel="stylesheet" href="css/dashboard.css">
+  <link rel="stylesheet" href="css/backup-recovery.css">
+</head>
+<body>
+  <main id="backupRecoveryRoot" class="backup-recovery-page" hidden>
+    <header class="backup-page-header">
+      <a class="backup-brand" href="privileged-login.html" aria-label="Back to privileged sign-in">
+        <span class="backup-brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" focusable="false">
+            <path d="M20.4 6.7 17.2 9.9l-3.1-3.1 3.2-3.2a5.4 5.4 0 0 0-6.6 6.7L4.4 16.6a2.1 2.1 0 0 0 3 3l6.3-6.3a5.4 5.4 0 0 0 6.7-6.6Z"></path>
+            <path d="M5.8 18.2h.01"></path>
+          </svg>
+        </span>
+        <span><strong>Chai Huah</strong><small>Auto Parts &amp; Service</small></span>
+      </a>
+      <div class="backup-page-nav">
+        <a href="login.html" class="btn backup-main-login-button">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5m7 7-7-7 7-7"></path></svg>
+          <span>Main Login</span>
+        </a>
+        <button type="button" id="backupLogoutButton" class="btn backup-end-session-button">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 17l5-5-5-5m5 5H3"></path><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"></path></svg>
+          <span id="backupLogoutLabel">End Privileged Session</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="backup-page-content">
+      <section class="backup-page-title-row" aria-labelledby="backupPageTitle">
+        <div>
+          <p class="backup-eyebrow">PRIVILEGED STAFF ACCESS</p>
+          <h1 id="backupPageTitle">Backup &amp; Recovery</h1>
+          <p class="backup-subtitle">Manage verified database backups and review restore operations.</p>
+        </div>
+        <div class="backup-agent-pill" id="backupAgentStatus" role="status" aria-live="polite">Not checked</div>
+      </section>
+
+      <div id="backupAgentMessage" class="backup-page-message" role="status" aria-live="polite" hidden></div>
+
+      <section id="backupPairingPanel" class="backup-page-panel pairing-panel" hidden aria-labelledby="pairingHeading">
+        <div>
+          <h2 id="pairingHeading">Approve this browser enrollment</h2>
+          <p>Local approval is required for first enrollment, device replacement, or explicit trust-record recovery. Automatic reconnects use this browser's enrolled cryptographic identity and do not request approval again.</p>
+          <p class="pairing-challenge-line">Challenge <strong id="backupPairingChallenge" class="font-monospace"></strong></p>
+        </div>
+        <a class="btn btn-outline-warning" href="http://127.0.0.1:4318/pairing/operator" target="_blank" rel="noopener noreferrer">Open local approval page</a>
+      </section>
+
+      <section class="backup-page-panel connection-panel" aria-label="Local Backup Agent connection and enrollment">
+        <div>
+          <h2>Local Backup Agent</h2>
+          <p id="backupPairingStatus" class="mb-0">The page checks Agent availability and reconnects automatically after privileged authorization.</p>
+        </div>
+        <div class="backup-button-row">
+          <button type="button" id="pairBackupAgentButton" class="btn btn-outline-warning" hidden>Retry Connection</button>
+          <button type="button" id="revokeBackupAgentButton" class="btn btn-outline-secondary" hidden>Disconnect</button>
+        </div>
+      </section>
+
+      <section aria-labelledby="backupOverviewHeading">
+        <div class="backup-section-heading">
+          <div><p class="backup-eyebrow">CURRENT PROTECTION</p><h2 id="backupOverviewHeading">Backup Overview</h2></div>
+          <span id="latestExecutionBadge" class="backup-state-badge">No execution recorded</span>
+        </div>
+        <div class="backup-overview-grid">
+          <article class="backup-page-panel overview-card overview-card-featured">
+            <span class="overview-label">Latest Verified Backup</span>
+            <strong id="latestVerifiedArchive">No Verified backup available</strong>
+            <span id="latestVerifiedTimestamp" class="overview-detail">Pair the agent to load backup information.</span>
+          </article>
+          <article class="backup-page-panel overview-card">
+            <span class="overview-label">Archive Size</span>
+            <strong id="latestVerifiedSize">—</strong>
+            <span class="overview-detail">Latest Verified archive</span>
+          </article>
+          <article class="backup-page-panel overview-card">
+            <span class="overview-label">Validation</span>
+            <strong id="latestVerifiedValidation">Not checked</strong>
+            <span class="overview-detail">GZIP integrity and local full-restore manifest</span>
+          </article>
+          <article class="backup-page-panel overview-card">
+            <span class="overview-label">Retained Verified Backups</span>
+            <strong id="retainedVerifiedCount">—</strong>
+            <span class="overview-detail">Managed by the existing seven-backup retention policy</span>
+          </article>
+        </div>
+      </section>
+
+      <div class="backup-content-grid">
+        <section class="backup-page-panel operations-panel" aria-labelledby="backupOperationsHeading">
+          <div class="backup-section-heading compact-heading">
+            <div><p class="backup-eyebrow">PRODUCTION SOURCE</p><h2 id="backupOperationsHeading">Backup Operations</h2></div>
+          </div>
+          <p>Create a backup using the existing Atlas dump, archive validation, and local restore-validation workflow.</p>
+          <div id="backupExecutionPanel" class="execution-summary" hidden aria-live="polite">
+            <strong id="backupExecutionStatus">Waiting</strong>
+            <span id="backupExecutionRunId" class="font-monospace"></span>
+            <span id="backupExecutionStage"></span>
+          </div>
+          <button type="button" id="runBackupButton" class="btn btn-warning" disabled>
+            <span aria-hidden="true">↻</span> Create Backup
+          </button>
+          <p class="operation-footnote">The button is enabled after this privileged session is paired with the Local Backup Agent. A successful process exit alone is not treated as Verified.</p>
+        </section>
+
+        <section class="backup-page-panel atlas-panel" aria-labelledby="atlasAccessHeading">
+          <p class="backup-eyebrow">CLUSTER MANAGEMENT</p>
+          <h2 id="atlasAccessHeading">MongoDB Atlas</h2>
+          <p>Open Atlas in a separate tab and sign in using your authorized account. This page does not store or display Atlas credentials.</p>
+          <a class="btn btn-outline-light" href="https://cloud.mongodb.com/" target="_blank" rel="noopener noreferrer">Open MongoDB Atlas</a>
+        </section>
+      </div>
+
+      <section class="backup-page-panel history-panel" aria-labelledby="backupHistoryHeading">
+        <div class="backup-section-heading">
+          <div><p class="backup-eyebrow">RECENT ACTIVITY</p><h2 id="backupHistoryHeading">Backup History</h2></div>
+          <span class="overview-detail">Sanitized execution summaries</span>
+        </div>
+        <div class="backup-table-wrap">
+          <table class="table backup-history-table">
+            <thead><tr><th scope="col">Backup Date &amp; Time</th><th scope="col">Archive Name</th><th scope="col">Archive Size</th><th scope="col">Validation Result</th><th scope="col">Status</th></tr></thead>
+            <tbody id="backupHistoryRows"><tr><td colspan="5" class="empty-row">Pair the agent to load backup history.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="backup-page-panel restore-panel" aria-labelledby="restoreHeading">
+        <div class="backup-section-heading">
+          <h2 id="restoreHeading">Restore Operations</h2>
+        </div>
+        <div class="restore-destination">
+          <label for="restoreDestination" class="form-label">Restore destination</label>
+          <select id="restoreDestination" class="form-select">
+            <option value="local">Local Test Database · fyp_restore_test</option>
+            <option value="drill">Atlas Drill · fyp_db_restore_drill</option>
+            <option value="production">Production MongoDB Atlas · fyp_db</option>
+          </select>
+        </div>
+        <div id="localRestorePanel">
+        <div class="backup-section-heading">
+          <h3 id="restoreSubheading" class="restore-subheading">Local validation</h3>
+          <span class="backup-state-badge" role="status">
+            <span id="restoreExecutionSpinner" class="restore-spinner" aria-hidden="true" hidden></span>
+            <span id="restoreExecutionStatus">Ready</span>
+          </span>
+        </div>
+        <div class="restore-warning" role="alert">
+          <strong id="restoreWarningTitle">Destructive local operation.</strong>
+          <span id="restoreWarningText">This restores matching collections to local MongoDB V2 at 127.0.0.1:27019 in fyp_restore_test. Production Atlas restoration is not available from the local workflow.</span>
+        </div>
+        <p class="overview-detail">Only archives with a Verified manifest are eligible. Restore remains unavailable until the Local Backup Agent is paired.</p>
+        <div class="restore-form-grid">
+          <div>
+            <label for="restoreArchiveSelect" class="form-label">Verified archive</label>
+            <select id="restoreArchiveSelect" class="form-select" disabled>
+              <option value="">Pair the agent to load eligible archives</option>
+            </select>
+          </div>
+          <div>
+            <label id="restoreTargetLabel" for="restoreTarget" class="form-label">Local target database</label>
+            <input id="restoreTarget" class="form-control" value="fyp_restore_test" readonly aria-readonly="true">
+          </div>
+        </div>
+        <label class="restore-confirm-check">
+          <input id="restoreTargetConfirm" type="checkbox" disabled>
+          <span id="restoreTargetConfirmText">I understand matching collections in the local fyp_restore_test database will be replaced.</span>
+        </label>
+        <div class="restore-submit-row">
+          <div>
+            <label for="restoreConfirmationPhrase" class="form-label">Type <code id="restoreRequiredPhrase">RESTORE fyp_restore_test</code> to confirm</label>
+            <input id="restoreConfirmationPhrase" class="form-control" autocomplete="off" spellcheck="false" disabled>
+          </div>
+          <button type="button" id="runRestoreButton" class="btn btn-danger" disabled>Restore to local test database</button>
+        </div>
+        <p id="restoreExecutionDetail" class="operation-footnote" role="status" aria-live="polite">This action never restores to Production or Atlas.</p>
+        <section class="restore-history" aria-labelledby="restoreHistoryHeading">
+          <h4 id="restoreHistoryHeading">Restore History</h4>
+          <p id="restoreHistoryEmpty" class="operation-footnote">Pair the Agent to load restore history.</p>
+          <ul id="restoreHistoryRows" class="restore-history-list" hidden></ul>
+        </section>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="backupConfirmationDialog" class="backup-confirm-dialog" aria-labelledby="backupConfirmationTitle" aria-describedby="backupConfirmationDescription">
+    <h2 id="backupConfirmationTitle">Create a database backup?</h2>
+    <p id="backupConfirmationDescription">This runs the existing Atlas backup and local validation workflow.</p>
+    <div class="backup-confirm-actions">
+      <button type="button" id="cancelBackupConfirmation" class="btn btn-outline-secondary">No</button>
+      <button type="button" id="confirmBackupCreation" class="btn btn-warning">Yes, create backup</button>
+    </div>
+  </dialog>
+
+  <dialog id="restoreConfirmationDialog" class="backup-confirm-dialog restore-dialog" aria-labelledby="restoreConfirmationTitle" aria-describedby="restoreReplacementWarning">
+    <h2 id="restoreConfirmationTitle">Confirm Local Restore</h2>
+    <dl class="restore-dialog-details">
+      <dt>Archive</dt><dd><code id="restoreConfirmArchive"></code></dd>
+      <dt>Destination</dt><dd id="restoreConfirmDestination">Local Test Database</dd>
+      <dt>Target database</dt><dd><code id="restoreConfirmTarget">fyp_restore_test</code></dd>
+      <dt id="restoreConfirmLocationLabel">Local MongoDB</dt><dd><code id="restoreConfirmLocation">127.0.0.1:27019</code></dd>
+    </dl>
+    <p id="restoreReplacementWarning" class="restore-warning"><strong id="restoreReplacementText">Matching collections in fyp_restore_test will be replaced.</strong></p>
+    <p id="restorePreBackupNote" class="operation-footnote" hidden></p>
+    <div class="backup-confirm-actions">
+      <button type="button" id="cancelLocalRestore" class="btn btn-outline-light" autofocus>Cancel</button>
+      <button type="button" id="confirmLocalRestore" class="btn btn-danger">Confirm Restore</button>
+    </div>
+  </dialog>
+
+  <dialog id="restoreResultDialog" class="backup-confirm-dialog restore-dialog" aria-labelledby="restoreResultTitle" aria-describedby="restoreResultMessage">
+    <h2 id="restoreResultTitle">Local Restore Result</h2>
+    <dl class="restore-dialog-details">
+      <dt>Archive</dt><dd><code id="restoreResultArchive"></code></dd>
+      <dt>Destination</dt><dd id="restoreResultDestination">Local Test Database · fyp_restore_test · 127.0.0.1:27019</dd>
+      <dt>Status</dt><dd id="restoreResultStatus"></dd>
+      <dt>Duration</dt><dd id="restoreResultDuration"></dd>
+    </dl>
+    <p id="restoreResultMessage"></p>
+    <div id="restoreResultVerification" class="restore-result-verification" hidden></div>
+    <div class="backup-confirm-actions">
+      <button type="button" id="closeRestoreResult" class="btn btn-outline-light" autofocus>Close</button>
+    </div>
+  </dialog>
+
+  <section id="backupRecoveryDenied" class="backup-access-denied" hidden aria-labelledby="backupDeniedTitle">
+    <h1 id="backupDeniedTitle">Privileged access required</h1>
+    <p>Sign in through the separate privileged email OTP flow to use Backup &amp; Recovery.</p>
+    <a href="privileged-login.html" class="btn btn-warning">Open privileged sign-in</a>
+  </section>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="js/dev-backend-reload.js"></script>
+  <script src="js/local-backup-dashboard.js"></script>
+  <script src="js/backup-recovery.js"></script>
+</body>
+</html>

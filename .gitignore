@@ -2,6 +2,19 @@ node_modules/
 .env
 .env.*
 !.env.example
+/backups/
+/.dev-runtime/
+/.fyp-recovery/
+
+# Local-only notes and unused recovery operator tools (keep out of the public repo)
+/CLAUDE.md
+/AP2_CURRENT_PROGRESS_REVIEW.md
+/scripts/local-recovery-operator.js
+/scripts/invoke-local-recovery-operator.ps1
+/PRODUCTION-RECOVERY-PROVISIONING.md
+/production-recovery-atlas-roles.plan.json
+/production-recovery.env.example
+/production-recovery-signers.example.json
 
 npm-debug.log*
 yarn-debug.log*

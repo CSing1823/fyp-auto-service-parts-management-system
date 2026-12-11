@@ -371,6 +371,106 @@ a {
   border-radius: inherit;
 }
 
+/* Local Backup Agent */
+.local-backup-card {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.local-backup-header,
+.backup-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.backup-agent-status {
+  border: 1px solid #4b5563;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 13px;
+  color: #d1d5db;
+}
+
+.backup-agent-status.is-online {
+  border-color: rgba(34, 197, 94, .4);
+  color: #22c55e;
+}
+
+.backup-agent-status.is-offline {
+  border-color: rgba(239, 68, 68, .4);
+  color: #f87171;
+}
+
+.backup-agent-message,
+.backup-pairing-panel,
+.backup-execution-panel {
+  border: 1px solid #343434;
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: #121212;
+}
+
+.backup-agent-message.is-error {
+  border-color: rgba(239, 68, 68, .45);
+  color: #fca5a5;
+}
+
+.backup-agent-message.is-info {
+  border-color: rgba(255, 193, 7, .28);
+  color: #e5e7eb;
+}
+
+.backup-pairing-panel {
+  border-color: rgba(255, 193, 7, .3);
+}
+
+.backup-history-wrap {
+  border-top: 1px solid #2a2a2a;
+  padding-top: 16px;
+}
+
+.backup-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.backup-history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 12px;
+  border: 1px solid #272727;
+  border-radius: 10px;
+  background: #121212;
+  overflow-wrap: anywhere;
+}
+
+.backup-history-item > span:first-child {
+  font-size: 13px;
+  color: #e5e7eb;
+}
+
+.backup-history-verified,
+.backup-history-unverified {
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+
+.backup-history-verified { color: #22c55e; }
+.backup-history-unverified { color: #9ca3af; }
+
+@media (max-width: 575.98px) {
+  .backup-history-item { align-items: flex-start; flex-direction: column; }
+  .backup-toolbar > div:last-child { width: 100%; }
+  .backup-toolbar button { flex: 1 1 auto; }
+}
+
 /* Mobile */
 .sidebar-overlay {
   position: fixed;
