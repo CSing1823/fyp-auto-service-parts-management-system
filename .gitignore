@@ -6,6 +6,12 @@ node_modules/
 /.dev-runtime/
 /.fyp-recovery/
 
+# Local-only notes and unused recovery operator tools (keep out of the public repo)
+/CLAUDE.md
+/AP2_CURRENT_PROGRESS_REVIEW.md
+/scripts/local-recovery-operator.js
+/scripts/invoke-local-recovery-operator.ps1
+
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
