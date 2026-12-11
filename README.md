@@ -286,7 +286,7 @@ For background startup, create a Windows Task Scheduler task under the same Wind
 - Start in: `D:\FYP`
 - If the task is already running: **Do not start a new instance**
 
-The launcher sets the exact production origin only in its child process environment, then starts the existing Node.js 22 Agent. Do not register the task as part of this stage.
+The launcher allows exactly two origins, `http://127.0.0.1:5501` (local `npm start`) and `https://chai-huah-auto-service.vercel.app`, so one Agent serves both. It sets development mode for the local origin, then starts the existing Node.js 22 Agent. `npm start` checks `http://127.0.0.1:4318/health` first. If an Agent is already running, it prints `[dev] Using the already running Local Backup Agent` and starts only the backend. Register the logon task with `powershell -ExecutionPolicy Bypass -File .\scripts\register-local-backup-agent-task.ps1 -Register`.
 
 The task starts only the local API; it does not perform a backup until `/backup/run` is requested. The Task Scheduler task has not been registered. To stop safely, first wait until execution is idle, then end the scheduled task. When run in a console, Ctrl+C initiates graceful shutdown. The process's `close()` path and SIGINT/SIGTERM handlers stop accepting requests and wait for an active backup child to finish; do not forcibly terminate the process during a backup.
 
