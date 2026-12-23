@@ -28,3 +28,5 @@ Thumbs.db
 !.vscode/
 .vscode/*
 !.vscode/settings.json
+.claude/settings.local.json
+AP2_COMPREHENSIVE_PROJECT_REVIEW_REPORT.md
